@@ -1,0 +1,113 @@
+/* ==========================================================================
+   ZUNIVO Design System — Tokens & Adaptive Theme Variables
+   Version 1.0.0 | Designed & Developed by Sardar Mobeen • Mobeen Digital Solutions
+   ========================================================================== */
+
+:root {
+  /* Typography */
+  --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Fluid Type Scale (Respects user root font scaling) */
+  --text-xs: clamp(0.72rem, 0.7rem + 0.12vw, 0.78rem);
+  --text-sm: clamp(0.8125rem, 0.79rem + 0.15vw, 0.875rem);
+  --text-base: clamp(0.92rem, 0.89rem + 0.18vw, 0.985rem);
+  --text-lg: clamp(1.05rem, 1rem + 0.3vw, 1.2rem);
+  --text-xl: clamp(1.25rem, 1.15rem + 0.5vw, 1.55rem);
+  --text-2xl: clamp(1.5rem, 1.3rem + 1vw, 2.1rem);
+
+  /* Spacing & Radii */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+
+  /* Safe-area insets for notches, cutouts, and Android gesture bars */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  /* Layout Shell Dimensions */
+  --topbar-h: 56px;
+  --bottombar-h: 62px;
+  --rail-w: 76px;
+  --sidebar-w: 256px;
+
+  /* Brand Metallic & Electric Cobalt Accents */
+  --brand-cobalt: #3b82f6;
+  --brand-cobalt-bright: #60a5fa;
+  --brand-cobalt-deep: #2563eb;
+  --brand-titanium: linear-gradient(135deg, #f8fafc 0%, #cbd5e1 45%, #94a3b8 100%);
+  --brand-accent-sheen: linear-gradient(135deg, #3b82f6 0%, #6366f1 55%, #38bdf8 100%);
+
+  /* Semantic Status Colors */
+  --status-success: #10b981;
+  --status-warning: #f59e0b;
+  --status-danger: #ef4444;
+  --status-info: #38bdf8;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-fast: 150ms var(--ease-out);
+  --transition-base: 240ms var(--ease-out);
+}
+
+/* Dark Theme (Obsidian Carbon + Brushed Titanium) */
+[data-theme='dark'] {
+  --bg-canvas: #080a0f;
+  --bg-surface: #0f131c;
+  --bg-elevated: #151b27;
+  --bg-hover: #1c2434;
+  --bg-glass: rgba(15, 19, 28, 0.78);
+  --bg-input: #111622;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --text-inverse: #090b10;
+
+  --border-subtle: rgba(148, 163, 184, 0.13);
+  --border-strong: rgba(148, 163, 184, 0.25);
+  --border-focus: rgba(59, 130, 246, 0.65);
+
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 20px 55px rgba(0, 0, 0, 0.6);
+
+  --bubble-own: #1e3a8a;
+  --bubble-own-text: #f8fafc;
+  --bubble-peer: #171e2d;
+  --bubble-peer-text: #f1f5f9;
+}
+
+/* Light Theme (Pearl Alabaster + Brushed Slate Silver) */
+[data-theme='light'] {
+  --bg-canvas: #f4f6fa;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-hover: #eef2f7;
+  --bg-glass: rgba(255, 255, 255, 0.84);
+  --bg-input: #f1f5f9;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-inverse: #ffffff;
+
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.18);
+  --border-focus: rgba(37, 99, 235, 0.55);
+
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.12);
+
+  --bubble-own: #2563eb;
+  --bubble-own-text: #ffffff;
+  --bubble-peer: #eef2f7;
+  --bubble-peer-text: #0f172a;
+}

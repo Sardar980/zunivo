@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+*.keystore
+*.jks
+local.properties
+android/app/build/
+android/build/
+android/.gradle/
+android/keystore.properties
+.DS_Store
+coverage/
+playwright-report/
+test-results/

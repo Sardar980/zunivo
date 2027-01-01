@@ -1,0 +1,537 @@
+{
+  "totalChecks": 53,
+  "passCount": 53,
+  "failCount": 0,
+  "results": [
+    {
+      "viewport": "small_phone_320x568",
+      "route": "/",
+      "scrollWidth": 320,
+      "innerWidth": 320,
+      "overflowX": false,
+      "textLen": 812,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "small_phone_320x568",
+      "route": "/auth",
+      "scrollWidth": 320,
+      "innerWidth": 320,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "small_phone_320x568",
+      "route": "/chats",
+      "scrollWidth": 320,
+      "innerWidth": 320,
+      "overflowX": false,
+      "textLen": 201,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "compact_android_360x640",
+      "route": "/",
+      "scrollWidth": 360,
+      "innerWidth": 360,
+      "overflowX": false,
+      "textLen": 812,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "compact_android_360x640",
+      "route": "/auth",
+      "scrollWidth": 360,
+      "innerWidth": 360,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "compact_android_360x640",
+      "route": "/chats",
+      "scrollWidth": 360,
+      "innerWidth": 360,
+      "overflowX": false,
+      "textLen": 201,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "standard_phone_375x667",
+      "route": "/",
+      "scrollWidth": 375,
+      "innerWidth": 375,
+      "overflowX": false,
+      "textLen": 812,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "standard_phone_375x667",
+      "route": "/auth",
+      "scrollWidth": 375,
+      "innerWidth": 375,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "standard_phone_375x667",
+      "route": "/chats",
+      "scrollWidth": 375,
+      "innerWidth": 375,
+      "overflowX": false,
+      "textLen": 201,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 812,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/auth",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/chats",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 201,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "large_phone_430x932",
+      "route": "/",
+      "scrollWidth": 430,
+      "innerWidth": 430,
+      "overflowX": false,
+      "textLen": 812,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "large_phone_430x932",
+      "route": "/auth",
+      "scrollWidth": 430,
+      "innerWidth": 430,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "large_phone_430x932",
+      "route": "/chats",
+      "scrollWidth": 430,
+      "innerWidth": 430,
+      "overflowX": false,
+      "textLen": 201,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "foldable_tablet_600x960",
+      "route": "/",
+      "scrollWidth": 600,
+      "innerWidth": 600,
+      "overflowX": false,
+      "textLen": 812,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "foldable_tablet_600x960",
+      "route": "/auth",
+      "scrollWidth": 600,
+      "innerWidth": 600,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "foldable_tablet_600x960",
+      "route": "/chats",
+      "scrollWidth": 600,
+      "innerWidth": 600,
+      "overflowX": false,
+      "textLen": 201,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "tablet_768x1024",
+      "route": "/",
+      "scrollWidth": 768,
+      "innerWidth": 768,
+      "overflowX": false,
+      "textLen": 1068,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "tablet_768x1024",
+      "route": "/auth",
+      "scrollWidth": 768,
+      "innerWidth": 768,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "tablet_768x1024",
+      "route": "/chats",
+      "scrollWidth": 768,
+      "innerWidth": 768,
+      "overflowX": false,
+      "textLen": 208,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "tablet_820x1180",
+      "route": "/",
+      "scrollWidth": 820,
+      "innerWidth": 820,
+      "overflowX": false,
+      "textLen": 1068,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "tablet_820x1180",
+      "route": "/auth",
+      "scrollWidth": 820,
+      "innerWidth": 820,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "tablet_820x1180",
+      "route": "/chats",
+      "scrollWidth": 820,
+      "innerWidth": 820,
+      "overflowX": false,
+      "textLen": 208,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "large_tablet_1024x1366",
+      "route": "/",
+      "scrollWidth": 1024,
+      "innerWidth": 1024,
+      "overflowX": false,
+      "textLen": 1244,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "large_tablet_1024x1366",
+      "route": "/auth",
+      "scrollWidth": 1024,
+      "innerWidth": 1024,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "large_tablet_1024x1366",
+      "route": "/chats",
+      "scrollWidth": 1024,
+      "innerWidth": 1024,
+      "overflowX": false,
+      "textLen": 384,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "tablet_landscape_1180x820",
+      "route": "/",
+      "scrollWidth": 1180,
+      "innerWidth": 1180,
+      "overflowX": false,
+      "textLen": 1244,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "tablet_landscape_1180x820",
+      "route": "/auth",
+      "scrollWidth": 1180,
+      "innerWidth": 1180,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "tablet_landscape_1180x820",
+      "route": "/chats",
+      "scrollWidth": 1180,
+      "innerWidth": 1180,
+      "overflowX": false,
+      "textLen": 384,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 1244,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/auth",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 325,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/chats",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 384,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/calls",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 184,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/clips",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 183,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/stories",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 182,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/communities",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 177,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/live",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 550,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/share-studio",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 300,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/ai",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 221,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/creator",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 221,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/settings",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 331,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "modern_phone_390x844",
+      "route": "/admin",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": false,
+      "textLen": 368,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/calls",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 367,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/clips",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 366,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/stories",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 365,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/communities",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 422,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/live",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 809,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/share-studio",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 483,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/ai",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 404,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/creator",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 404,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/settings",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 515,
+      "errors": [],
+      "status": "PASS"
+    },
+    {
+      "viewport": "desktop_1366x900",
+      "route": "/admin",
+      "scrollWidth": 1366,
+      "innerWidth": 1366,
+      "overflowX": false,
+      "textLen": 552,
+      "errors": [],
+      "status": "PASS"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ZUNIVO</string>
+    <string name="title_activity_main">ZUNIVO</string>
+    <string name="package_name">com.mobeendigitalsolutions.zunivo</string>
+    <string name="custom_url_scheme">com.mobeendigitalsolutions.zunivo</string>
+</resources>

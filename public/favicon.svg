@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131824"/>
+      <stop offset="100%" stop-color="#07090e"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="20" y1="18" x2="108" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="35%" stop-color="#cbd5e1"/>
+      <stop offset="65%" stop-color="#64748b"/>
+      <stop offset="100%" stop-color="#e2e8f0"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="18" y1="24" x2="110" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="50%" stop-color="#a78bfa"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+  <path d="M28 36C28 31.58 31.58 28 36 28H92C98.5 28 102.2 35.4 98.3 40.6L54.8 92H92C96.42 92 100 95.58 100 100C100 104.42 96.42 108 92 108H36C29.5 108 25.8 100.6 29.7 95.4L73.2 44H36C31.58 44 28 40.42 28 36Z" fill="url(#metal)" stroke="url(#accent)" stroke-width="2.5"/>
+  <path d="M40 44L84 92" stroke="url(#accent)" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+</svg>

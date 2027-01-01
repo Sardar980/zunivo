@@ -1,0 +1,210 @@
+export type UserRole = 'user' | 'creator' | 'moderator' | 'super_admin';
+export type SubscriptionTier = 'free' | 'plus' | 'creator' | 'business' | 'enterprise';
+
+export interface Profile {
+  id: string;
+  zunivo_uid: string;
+  username: string;
+  display_name: string;
+  bio: string;
+  avatar_url: string | null;
+  cover_url: string | null;
+  phone_e164: string | null;
+  phone_verified: boolean;
+  email: string | null;
+  email_verified: boolean;
+  date_of_birth: string | null;
+  country_code: string | null;
+  role: UserRole;
+  is_verified: boolean;
+  is_private: boolean;
+  is_suspended: boolean;
+  online_status_visibility: 'everyone' | 'contacts' | 'nobody';
+  last_seen_visibility: 'everyone' | 'contacts' | 'nobody';
+  read_receipts_enabled: boolean;
+  message_privacy: 'everyone' | 'followers' | 'contacts';
+  call_privacy: 'everyone' | 'contacts' | 'nobody';
+  theme_preference: 'dark' | 'light' | 'system';
+  subscription_tier: SubscriptionTier;
+  is_online: boolean;
+  last_seen_at: string;
+  created_at: string;
+}
+
+export interface Conversation {
+  id: string;
+  type: 'direct' | 'group';
+  title: string | null;
+  description: string | null;
+  avatar_url: string | null;
+  created_by: string | null;
+  invite_code: string | null;
+  is_e2ee_enabled: boolean;
+  disappearing_ttl_seconds: number | null;
+  group_permissions: Record<string, string>;
+  last_message_at: string;
+  created_at: string;
+  participants?: Array<{
+    user_id: string;
+    role: 'owner' | 'admin' | 'member';
+    status: 'accepted' | 'request' | 'declined';
+    is_muted: boolean;
+    is_archived: boolean;
+    is_pinned: boolean;
+    unread_count: number;
+    profile?: Profile;
+  }>;
+}
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  sender_device_id: string | null;
+  message_type: 'text' | 'voice' | 'image' | 'video' | 'document' | 'system' | 'call_log';
+  body: string | null;
+  ciphertext: string | null;
+  iv: string | null;
+  ephemeral_pub_jwk: JsonWebKey | null;
+  is_e2ee: boolean;
+  key_version: number;
+  media_url: string | null;
+  media_mime_type: string | null;
+  media_size_bytes: number | null;
+  media_duration_ms: number | null;
+  media_filename: string | null;
+  reply_to_id: string | null;
+  forwarded_from_id: string | null;
+  is_edited: boolean;
+  edited_at: string | null;
+  is_pinned: boolean;
+  deleted_for_everyone_at: string | null;
+  deleted_for_users: string[];
+  expires_at: string | null;
+  created_at: string;
+  sender?: Profile;
+  reactions?: Array<{ id: string; user_id: string; emoji: string }>;
+}
+
+export interface CallRecord {
+  id: string;
+  conversation_id: string | null;
+  host_id: string;
+  co_host_ids: string[];
+  call_type: 'voice_1to1' | 'video_1to1' | 'group_voice' | 'group_video' | 'audio_room';
+  title: string | null;
+  room_code: string;
+  livekit_room_name: string;
+  status: 'scheduled' | 'ringing' | 'active' | 'ended' | 'missed' | 'declined';
+  max_participants: number;
+  waiting_room_enabled: boolean;
+  audio_only_fallback: boolean;
+  scheduled_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+  host?: Profile;
+}
+
+export interface Post {
+  id: string;
+  author_id: string;
+  community_id: string | null;
+  post_type: 'text' | 'photo' | 'multi_photo' | 'video' | 'poll';
+  content: string;
+  media_urls: string[];
+  hashtags: string[];
+  mentions: string[];
+  visibility: 'public' | 'followers' | 'private';
+  likes_count: number;
+  comments_count: number;
+  shares_count: number;
+  created_at: string;
+  author?: Profile;
+}
+
+export interface Clip {
+  id: string;
+  author_id: string;
+  video_url: string;
+  cover_url: string | null;
+  caption: string;
+  hashtags: string[];
+  licensed_audio_id: string | null;
+  aspect_ratio: '9:16' | '4:5' | '1:1' | '16:9';
+  trim_start_ms: number;
+  trim_end_ms: number | null;
+  duration_ms: number | null;
+  filter_preset: string;
+  is_draft: boolean;
+  views_count: number;
+  likes_count: number;
+  comments_count: number;
+  shares_count: number;
+  saves_count: number;
+  created_at: string;
+  author?: Profile;
+}
+
+export interface Story {
+  id: string;
+  author_id: string;
+  story_type: 'photo' | 'video' | 'text';
+  media_url: string | null;
+  text_content: string | null;
+  background_style: string | null;
+  stickers: Array<{ label: string; x: number; y: number }>;
+  mentions: string[];
+  privacy: 'everyone' | 'followers' | 'close_friends';
+  highlight_title: string | null;
+  is_archived: boolean;
+  expires_at: string;
+  created_at: string;
+  author?: Profile;
+}
+
+export interface LiveStream {
+  id: string;
+  host_id: string;
+  title: string;
+  description: string;
+  category: string;
+  visibility: 'public' | 'private' | 'followers';
+  status: 'scheduled' | 'live' | 'ended';
+  ingest_protocol: 'whip_hls' | 'rtmp_hls' | 'livekit_egress';
+  playback_url: string | null;
+  viewer_count: number;
+  peak_viewers: number;
+  moderator_ids: string[];
+  guest_ids: string[];
+  scheduled_at: string | null;
+  started_at: string | null;
+  created_at: string;
+  host?: Profile;
+}
+
+export interface Community {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  category: string;
+  avatar_url: string | null;
+  visibility: 'public' | 'private';
+  requires_approval: boolean;
+  owner_id: string;
+  member_count: number;
+  created_at: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  recipient_id: string;
+  actor_id: string | null;
+  category: string;
+  title: string;
+  body: string;
+  deep_link: string | null;
+  is_read: boolean;
+  created_at: string;
+}

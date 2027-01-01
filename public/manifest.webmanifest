@@ -1,0 +1,14 @@
+{
+  "name": "ZUNIVO — One World. Every Connection.",
+  "short_name": "ZUNIVO",
+  "description": "Global social communication, encrypted messaging, voice & video calling, short videos, stories, live streaming, communities, and Universal Share Studio by Sardar Mobeen • Mobeen Digital Solutions.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090b10",
+  "theme_color": "#090b10",
+  "orientation": "any",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/brand/zunivo-app-icon.jpg", "sizes": "1024x1024", "type": "image/jpeg", "purpose": "any maskable" }
+  ]
+}

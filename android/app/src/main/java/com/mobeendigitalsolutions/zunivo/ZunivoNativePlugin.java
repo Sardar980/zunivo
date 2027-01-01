@@ -1,0 +1,160 @@
+package com.mobeendigitalsolutions.zunivo;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.os.Build;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/**
+ * ZUNIVO Native Android Bridge Plugin
+ * Provides Android Keystore AES-256-GCM secure token storage, Foreground Call Service bridge,
+ * adaptive screen/tablet capability metrics, and incoming Android Share Intent access.
+ */
+@CapacitorPlugin(name = "ZunivoNative")
+public class ZunivoNativePlugin extends Plugin {
+    private static final String KEYSTORE_ALIAS = "zunivo_secure_storage_aes256";
+    private static final String PREFS_NAME = "zunivo_keystore_vault";
+    public static String pendingShareText = null;
+    public static String pendingShareUri = null;
+    public static String pendingShareMime = null;
+
+    private SecretKey getOrCreateKeystoreSecret() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (!ks.containsAlias(KEYSTORE_ALIAS)) {
+            KeyGenerator keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+            KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+                    KEYSTORE_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+            )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build();
+            keyGenerator.init(spec);
+            return keyGenerator.generateKey();
+        }
+        return ((KeyStore.SecretKeyEntry) ks.getEntry(KEYSTORE_ALIAS, null)).getSecretKey();
+    }
+
+    @PluginMethod
+    public void saveSecureValue(PluginCall call) {
+        String key = call.getString("key");
+        String value = call.getString("value");
+        if (key == null || value == null) {
+            call.reject("key and value are required");
+            return;
+        }
+        try {
+            SecretKey secretKey = getOrCreateKeystoreSecret();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey);
+            byte[] iv = cipher.getIV();
+            byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+            String encoded = Base64.encodeToString(iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP);
+            SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putString(key, encoded).apply();
+            JSObject ret = new JSObject();
+            ret.put("saved", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Keystore encryption failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getSecureValue(PluginCall call) {
+        String key = call.getString("key");
+        if (key == null) {
+            call.reject("key is required");
+            return;
+        }
+        try {
+            SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String encoded = prefs.getString(key, null);
+            JSObject ret = new JSObject();
+            if (encoded == null || !encoded.contains(":")) {
+                ret.put("value", JSObject.NULL);
+                call.resolve(ret);
+                return;
+            }
+            String[] parts = encoded.split(":", 2);
+            byte[] iv = Base64.decode(parts[0], Base64.NO_WRAP);
+            byte[] cipherBytes = Base64.decode(parts[1], Base64.NO_WRAP);
+            SecretKey secretKey = getOrCreateKeystoreSecret();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, new GCMParameterSpec(128, iv));
+            String plaintext = new String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8);
+            ret.put("value", plaintext);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Keystore decryption failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void startCallForegroundService(PluginCall call) {
+        Intent serviceIntent = new Intent(getContext(), ZunivoCallService.class);
+        serviceIntent.putExtra(ZunivoCallService.EXTRA_TITLE, call.getString("title", "ZUNIVO Call"));
+        serviceIntent.putExtra(ZunivoCallService.EXTRA_ROOM_CODE, call.getString("roomCode", ""));
+        serviceIntent.putExtra(ZunivoCallService.EXTRA_IS_VIDEO, call.getBoolean("isVideo", false));
+        ContextCompat.startForegroundService(getContext(), serviceIntent);
+        JSObject ret = new JSObject();
+        ret.put("started", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopCallForegroundService(PluginCall call) {
+        Intent serviceIntent = new Intent(getContext(), ZunivoCallService.class);
+        getContext().stopService(serviceIntent);
+        JSObject ret = new JSObject();
+        ret.put("stopped", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getDeviceCapabilities(PluginCall call) {
+        Configuration cfg = getContext().getResources().getConfiguration();
+        boolean isTablet = cfg.smallestScreenWidthDp >= 600;
+        JSObject ret = new JSObject();
+        ret.put("platform", "android");
+        ret.put("sdkInt", Build.VERSION.SDK_INT);
+        ret.put("manufacturer", Build.MANUFACTURER);
+        ret.put("model", Build.MODEL);
+        ret.put("isTablet", isTablet);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getPendingShareIntent(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("text", pendingShareText);
+        ret.put("uri", pendingShareUri);
+        ret.put("mimeType", pendingShareMime);
+        pendingShareText = null;
+        pendingShareUri = null;
+        pendingShareMime = null;
+        call.resolve(ret);
+    }
+}
