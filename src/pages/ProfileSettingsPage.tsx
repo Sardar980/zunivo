@@ -7,12 +7,17 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Image as ImageIcon,
   Laptop,
   Lock,
   LogOut,
+  Monitor,
+  Moon,
   Palette,
+  RotateCcw,
   Shield,
   ShieldOff,
+  Sun,
   Trash2,
   Upload,
   User,
@@ -23,18 +28,19 @@ import { useTheme, type ThemeMode } from '../contexts/ThemeContext';
 import { callEdgeFunction, supabase } from '../lib/supabase';
 import { getAuthRedirectUrl, validatePassword } from '../lib/authValidation';
 import { getUsernameCooldownInfo, validateHandleStrict } from '../lib/identity';
-import { resolveWallpaperPreset } from '../lib/wallpapers';
+import { ACCENT_THEMES, getWallpaperSurfaceStyle, resolveWallpaperPreset } from '../lib/wallpapers';
 import { BrandFooter, BrandMark } from '../components/BrandMark';
+import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
 import { PhoneVerificationCard } from '../components/PhoneVerificationCard';
 import { WallpaperPickerModal, type WallpaperTargetScope } from '../components/WallpaperPickerModal';
 import { EmptyState, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
-import type { NotificationItem } from '../types/database';
+import type { AccentTheme, NotificationItem } from '../types/database';
 
 export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings' | 'notifications' }> = ({
   initialTab = 'profile',
 }) => {
   const { user, profile, refreshProfile, signOutCurrent, signOutAllDevices } = useAuth();
-  const { mode, setMode, appearance } = useTheme();
+  const { mode, resolved, setMode, appearance, updateAppearance } = useTheme();
   const navigate = useNavigate();
   const [tab, setTab] = useState<'profile' | 'settings' | 'notifications' | 'legal'>(initialTab);
 
@@ -68,7 +74,6 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [quietHours, setQuietHours] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState('');
 
@@ -94,17 +99,15 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
 
   const loadAccountMeta = useCallback(async () => {
     if (!user?.id) return;
-    const [{ data: devData }, { data: sessData }, { data: notifData }, { data: prefData }, idRes] = await Promise.all([
+    const [{ data: devData }, { data: sessData }, { data: notifData }, idRes] = await Promise.all([
       supabase.from('user_devices').select('id,device_name,platform,e2ee_key_fingerprint,last_active_at').eq('user_id', user.id).is('revoked_at', null),
       supabase.from('user_sessions').select('id,user_agent,is_current,last_seen_at').eq('user_id', user.id).is('revoked_at', null).order('last_seen_at', { ascending: false }).limit(20),
       supabase.from('notifications').select('*').eq('recipient_id', user.id).order('created_at', { ascending: false }).limit(40),
-      supabase.from('notification_preferences').select('quiet_hours_enabled').eq('user_id', user.id).maybeSingle(),
       supabase.auth.getUserIdentities(),
     ]);
     setDevices((devData ?? []) as Array<{ id: string; device_name: string; platform: string; e2ee_key_fingerprint: string | null; last_active_at: string }>);
     setActiveSessions((sessData ?? []) as Array<{ id: string; user_agent: string | null; is_current: boolean; last_seen_at: string }>);
     setNotifications((notifData ?? []) as NotificationItem[]);
-    if (prefData) setQuietHours(Boolean(prefData.quiet_hours_enabled));
     setIdentities((idRes.data?.identities ?? []) as Array<{ id: string; provider: string; identity_data?: Record<string, unknown> }>);
   }, [user?.id]);
 
@@ -494,37 +497,160 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
 
       {tab === 'settings' && profile && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {/* Appearance, Themes & Wallpapers */}
-          <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Palette size={16} style={{ color: 'var(--brand-cobalt-bright)' }} /> Appearance, Themes &amp; Wallpapers
-              </h3>
-              <span className="z-pill info" style={{ textTransform: 'capitalize' }}>Accent: {appearance.accentTheme}</span>
+          {/* Appearance, Themes & Wallpapers — Polished Structured Layout */}
+          <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Palette size={17} style={{ color: 'var(--brand-cobalt-bright)' }} /> Appearance, Themes &amp; Wallpapers
+                </h3>
+                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Customize your Light/Dark theme, accent color, and global wallpapers. Per-chat wallpapers can also be customized inside each chat.
+                </p>
+              </div>
+              <span className="z-pill info" style={{ textTransform: 'capitalize' }}>
+                {mode} Theme • {appearance.accentTheme}
+              </span>
             </div>
-            <div className="z-grid-2" style={{ gap: 10 }}>
-              <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <div style={{ minWidth: 0 }}>
-                  <strong>Dashboard Background</strong>
-                  <div className="truncate" style={{ color: 'var(--text-muted)', marginTop: 2 }}>
-                    {resolveWallpaperPreset(appearance.dashboardWallpaper)?.name ?? 'Custom Uploaded Wallpaper'}
-                  </div>
-                </div>
-                <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => setWallpaperScope('dashboard')}>
-                  Customize
-                </button>
+
+            {/* 1. Theme Mode Selector (Clearly Discoverable) */}
+            <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Themes
               </div>
-              <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <div style={{ minWidth: 0 }}>
-                  <strong>Global Chat Wallpaper</strong>
-                  <div className="truncate" style={{ color: 'var(--text-muted)', marginTop: 2 }}>
-                    {resolveWallpaperPreset(appearance.chatWallpaper)?.name ?? 'Custom Uploaded Wallpaper'}
-                  </div>
-                </div>
-                <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => setWallpaperScope('all_chats')}>
-                  Customize
-                </button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {([
+                  { id: 'light', label: 'Light Theme', icon: <Sun size={14} /> },
+                  { id: 'dark', label: 'Dark Theme', icon: <Moon size={14} /> },
+                  { id: 'system', label: 'System Default', icon: <Monitor size={14} /> },
+                ] as Array<{ id: ThemeMode; label: string; icon: React.ReactNode }>).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`z-btn z-btn-sm ${mode === opt.id ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                    style={{ flex: '1 1 120px' }}
+                    onClick={async () => {
+                      setMode(opt.id);
+                      await supabase.from('profiles').update({ theme_preference: opt.id }).eq('id', profile.id);
+                      setStatusMsg(`Switched to ${opt.label}. Synced to your ZUNIVO account.`);
+                    }}
+                  >
+                    {opt.icon} <span>{opt.label}</span>
+                  </button>
+                ))}
               </div>
+            </div>
+
+            {/* 2. Accent Color Selector */}
+            <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Accent Color
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {ACCENT_THEMES.map((a) => {
+                  const selected = appearance.accentTheme === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={async () => {
+                        updateAppearance({ accentTheme: a.id as AccentTheme });
+                        await supabase.from('profiles').update({ accent_theme: a.id }).eq('id', profile.id);
+                        setStatusMsg(`Accent color updated to ${a.label}.`);
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 7,
+                        padding: '7px 12px',
+                        borderRadius: 'var(--radius-full)',
+                        border: selected ? `2px solid ${a.bright}` : '1px solid var(--border-subtle)',
+                        background: selected ? 'var(--bg-hover)' : 'var(--bg-surface)',
+                        fontSize: 'var(--text-xs)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <span style={{ width: 12, height: 12, borderRadius: '50%', background: a.primary, display: 'inline-block' }} />
+                      <span>{a.label}</span>
+                      {selected && <Check size={12} style={{ color: a.bright }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. Global Wallpapers (Dashboard & All Chats) with Live Previews near top */}
+            <div className="z-grid-2" style={{ gap: 12 }}>
+              {([
+                {
+                  scope: 'dashboard' as WallpaperTargetScope,
+                  title: 'Global Dashboard Background',
+                  subtitle: 'Applies to Home, Friends, Settings & app shell.',
+                  value: appearance.dashboardWallpaper,
+                  dbField: 'dashboard_wallpaper',
+                },
+                {
+                  scope: 'all_chats' as WallpaperTargetScope,
+                  title: 'Global Chat Wallpaper',
+                  subtitle: 'Default background for all chats (overridable per chat).',
+                  value: appearance.chatWallpaper,
+                  dbField: 'chat_wallpaper',
+                },
+              ]).map((card) => {
+                const preset = resolveWallpaperPreset(card.value);
+                const wpStyle = getWallpaperSurfaceStyle(card.value, resolved, appearance.chatWallpaperOpacity);
+                return (
+                  <div
+                    key={card.scope}
+                    className="z-card-elevated"
+                    style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12 }}
+                  >
+                    <div
+                      style={{
+                        height: 84,
+                        borderRadius: 'var(--radius-md)',
+                        border: '1px solid var(--border-strong)',
+                        backgroundColor: 'var(--bg-canvas)',
+                        display: 'flex',
+                        alignItems: 'flex-end',
+                        padding: 8,
+                        ...wpStyle,
+                      }}
+                    >
+                      <span className="z-pill info" style={{ backdropFilter: 'blur(8px)' }}>
+                        <ImageIcon size={11} /> {preset?.name ?? 'Custom Uploaded Wallpaper'}
+                      </span>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{card.title}</div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: 2 }}>{card.subtitle}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 'auto' }}>
+                      <button
+                        type="button"
+                        className="z-btn z-btn-primary z-btn-sm"
+                        onClick={() => setWallpaperScope(card.scope)}
+                      >
+                        Change Wallpaper
+                      </button>
+                      {card.value !== 'default' && (
+                        <button
+                          type="button"
+                          className="z-btn z-btn-ghost z-btn-sm"
+                          onClick={async () => {
+                            if (card.scope === 'dashboard') updateAppearance({ dashboardWallpaper: 'default' });
+                            else updateAppearance({ chatWallpaper: 'default' });
+                            await supabase.from('profiles').update({ [card.dbField]: 'default' }).eq('id', profile.id);
+                            setStatusMsg(`Restored ${card.title} to ZUNIVO Default.`);
+                          }}
+                        >
+                          <RotateCcw size={12} /> Restore Default
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -674,98 +800,90 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
       )}
 
       {tab === 'notifications' && user && (
-        <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700 }}>Notification Center &amp; Preferences</h3>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-xs)' }}>
-                <input
-                  type="checkbox"
-                  checked={quietHours}
-                  onChange={async (e) => {
-                    const val = e.target.checked;
-                    setQuietHours(val);
-                    await supabase.from('notification_preferences').upsert({ user_id: user.id, quiet_hours_enabled: val });
-                  }}
-                />
-                Quiet Hours (22:00 – 07:00)
-              </label>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <NotificationSettingsPanel onStatusMessage={(msg) => setStatusMsg(msg)} />
+
+          <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700 }}>
+                Recent Notifications ({notifications.length})
+              </h3>
               {notifications.some((n) => !n.is_read) && (
                 <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={markAllNotificationsRead}>
                   Mark All Read
                 </button>
               )}
             </div>
+            {notifications.length === 0 ? (
+              <EmptyState icon={<Bell size={26} />} title="No notifications yet" description="Real-time friend request, message, call, follower, comment, story, live, and community notifications appear here." />
+            ) : (
+              notifications.map((n) => {
+                const reqId = n.category === 'friend_request' ? extractRequestId(n.deep_link) : null;
+                return (
+                  <div
+                    key={n.id}
+                    className="z-card-elevated"
+                    style={{
+                      fontSize: 'var(--text-xs)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      borderLeft: n.is_read ? undefined : '3px solid var(--brand-cobalt-bright)',
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: 180 }}>
+                      <strong>{n.title}</strong> {!n.is_read && <span className="z-pill info" style={{ marginLeft: 6, fontSize: 10 }}>New</span>}
+                      <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{n.body}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {reqId && !n.is_read && (
+                        <>
+                          <button
+                            type="button"
+                            className="z-btn z-btn-primary z-btn-sm"
+                            onClick={async () => {
+                              const { error } = await supabase.rpc('accept_friend_request', { p_request_id: reqId });
+                              setStatusMsg(error ? error.message : 'Friend request accepted!');
+                              loadAccountMeta();
+                            }}
+                          >
+                            <Check size={13} /> Accept
+                          </button>
+                          <button
+                            type="button"
+                            className="z-btn z-btn-secondary z-btn-sm"
+                            onClick={async () => {
+                              const { error } = await supabase.rpc('reject_friend_request', { p_request_id: reqId });
+                              setStatusMsg(error ? error.message : 'Friend request declined.');
+                              loadAccountMeta();
+                            }}
+                          >
+                            <X size={13} /> Reject
+                          </button>
+                        </>
+                      )}
+                      {n.deep_link && (
+                        <button
+                          type="button"
+                          className="z-btn z-btn-ghost z-btn-sm"
+                          onClick={async () => {
+                            if (!n.is_read) {
+                              await supabase.from('notifications').update({ is_read: true }).eq('id', n.id);
+                            }
+                            navigate(n.deep_link!);
+                          }}
+                        >
+                          Open
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
-          {notifications.length === 0 ? (
-            <EmptyState icon={<Bell size={26} />} title="No notifications yet" description="Real-time friend request, message, call, follower, comment, story, live, and community notifications appear here." />
-          ) : (
-            notifications.map((n) => {
-              const reqId = n.category === 'friend_request' ? extractRequestId(n.deep_link) : null;
-              return (
-                <div
-                  key={n.id}
-                  className="z-card-elevated"
-                  style={{
-                    fontSize: 'var(--text-xs)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: 8,
-                    borderLeft: n.is_read ? undefined : '3px solid var(--brand-cobalt-bright)',
-                  }}
-                >
-                  <div style={{ flex: 1, minWidth: 180 }}>
-                    <strong>{n.title}</strong> {!n.is_read && <span className="z-pill info" style={{ marginLeft: 6, fontSize: 10 }}>New</span>}
-                    <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{n.body}</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {reqId && !n.is_read && (
-                      <>
-                        <button
-                          type="button"
-                          className="z-btn z-btn-primary z-btn-sm"
-                          onClick={async () => {
-                            const { error } = await supabase.rpc('accept_friend_request', { p_request_id: reqId });
-                            setStatusMsg(error ? error.message : 'Friend request accepted!');
-                            loadAccountMeta();
-                          }}
-                        >
-                          <Check size={13} /> Accept
-                        </button>
-                        <button
-                          type="button"
-                          className="z-btn z-btn-secondary z-btn-sm"
-                          onClick={async () => {
-                            const { error } = await supabase.rpc('reject_friend_request', { p_request_id: reqId });
-                            setStatusMsg(error ? error.message : 'Friend request declined.');
-                            loadAccountMeta();
-                          }}
-                        >
-                          <X size={13} /> Reject
-                        </button>
-                      </>
-                    )}
-                    {n.deep_link && (
-                      <button
-                        type="button"
-                        className="z-btn z-btn-ghost z-btn-sm"
-                        onClick={async () => {
-                          if (!n.is_read) {
-                            await supabase.from('notifications').update({ is_read: true }).eq('id', n.id);
-                          }
-                          navigate(n.deep_link!);
-                        }}
-                      >
-                        Open
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
         </div>
       )}
 
@@ -774,7 +892,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
           <BrandMark variant="vertical" size={64} showTagline />
           <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong>Brand &amp; Creator Information</strong>
-            <div>Product: ZUNIVO — Global Social Communication Super App (Version 1.3.0)</div>
+            <div>Product: ZUNIVO — Global Social Communication Super App (Version 1.4.0)</div>
             <div>Tagline: One World. Every Connection.</div>
             <div>Creator &amp; Owner: DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS</div>
             <div>Android Package ID: <span className="font-mono">com.mobeendigitalsolutions.zunivo</span></div>

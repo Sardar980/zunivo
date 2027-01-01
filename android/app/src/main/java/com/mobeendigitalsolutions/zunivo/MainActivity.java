@@ -12,12 +12,27 @@ import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    public static final String EXTRA_DEEP_LINK = "zunivo_deep_link";
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ZunivoNativePlugin.class);
         super.onCreate(savedInstanceState);
+        ZunivoNotificationChannels.ensureAll(this);
         applySafeEdgeToEdgeAndImeInsets();
         captureShareIntent(getIntent());
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        ZunivoNativePlugin.isAppInForeground = true;
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        ZunivoNativePlugin.isAppInForeground = false;
     }
 
     @Override

@@ -27,6 +27,7 @@ import {
 import { BrandMark } from './BrandMark';
 import { OfflineBanner, UserAvatar } from './StatusViews';
 import { WallpaperPickerModal } from './WallpaperPickerModal';
+import { NotificationRealtimeOverlay } from './NotificationRealtimeOverlay';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { getWallpaperSurfaceStyle } from '../lib/wallpapers';
@@ -190,10 +191,12 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
             color: 'var(--text-muted)',
           }}
         >
-          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v1.3.0</span>
+          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v1.4.0</span>
           <span>Sardar Mobeen • Mobeen Digital Solutions</span>
         </div>
       </aside>
+
+      <NotificationRealtimeOverlay />
 
       {/* Main Content Area */}
       <div className={`z-main-wrap ${hasDashboardWp ? 'z-has-wallpaper' : ''}`} style={mainBackdropStyle}>

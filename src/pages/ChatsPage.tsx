@@ -40,9 +40,11 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { callEdgeFunction, supabase } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
 import { fetchPublicProfilesMap } from '../lib/identity';
 import { getWallpaperSurfaceStyle, resolveWallpaperPreset } from '../lib/wallpapers';
+import { dispatchVerifiedNotification, setActiveConversationTracker } from '../lib/notifications';
+import { setAndroidActiveConversation } from '../lib/nativeBridge';
 import {
   computeSafetyNumber,
   decryptMessageText,
@@ -115,6 +117,16 @@ export const ChatsPage: React.FC = () => {
   const audioChunksRef = useRef<Blob[]>([]);
   const sharedKeyCacheRef = useRef<Record<string, CryptoKey>>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Keep native Android & foreground overlay informed of the currently viewed chat for active-chat suppression
+  useEffect(() => {
+    setActiveConversationTracker(activeConvId ?? '');
+    void setAndroidActiveConversation(activeConvId ?? '');
+    return () => {
+      setActiveConversationTracker('');
+      void setAndroidActiveConversation('');
+    };
+  }, [activeConvId]);
 
   const activeConv = useMemo(
     () => conversations.find((c) => c.id === activeConvId) ?? null,
@@ -407,26 +419,15 @@ export const ChatsPage: React.FC = () => {
       payload = { ...payload, is_e2ee: false, body: text };
     }
 
-    const { error } = await supabase.from('messages').insert(payload);
+    const { data: insertedMsg, error } = await supabase.from('messages').insert(payload).select('id').single();
     if (error) {
       setFeedback({ type: 'danger', text: `Send failed: ${error.message}` });
       return;
     }
 
     await supabase.from('conversations').update({ last_message_at: new Date().toISOString() }).eq('id', activeConv.id);
-    const peers = (activeConv.participants ?? []).filter((p) => p.user_id !== user.id && !p.is_muted);
-    for (const peer of peers.slice(0, 10)) {
-      void callEdgeFunction(
-        'fcm-notify',
-        {
-          recipientId: peer.user_id,
-          category: 'message',
-          title: profile?.display_name ?? 'New ZUNIVO Message',
-          body: activeConv.is_e2ee_enabled ? 'New encrypted message' : text.slice(0, 120),
-          deepLink: `/chats?c=${activeConv.id}`,
-        },
-        true,
-      );
+    if (insertedMsg?.id) {
+      void dispatchVerifiedNotification({ eventType: 'message', messageId: insertedMsg.id });
     }
     setComposerText('');
     setReplyTo(null);
@@ -459,13 +460,16 @@ export const ChatsPage: React.FC = () => {
       payload = { ...payload, is_e2ee: false, body: plain };
     }
 
-    const { error } = await supabase.from('messages').insert(payload);
+    const { data: fwdMsg, error } = await supabase.from('messages').insert(payload).select('id').single();
     setActionBusy(false);
     if (error) {
       setFeedback({ type: 'danger', text: `Forward failed: ${error.message}` });
       return;
     }
     await supabase.from('conversations').update({ last_message_at: new Date().toISOString() }).eq('id', targetConv.id);
+    if (fwdMsg?.id) {
+      void dispatchVerifiedNotification({ eventType: 'message', messageId: fwdMsg.id });
+    }
     setForwardMsg(null);
     setFeedback({ type: 'success', text: `Message forwarded to ${getConvLabel(targetConv)}.` });
     if (targetConv.id === activeConvId) loadMessages();
@@ -487,20 +491,27 @@ export const ChatsPage: React.FC = () => {
         ? 'video'
         : 'document';
 
-    const { error: insErr } = await supabase.from('messages').insert({
-      conversation_id: activeConv.id,
-      sender_id: user.id,
-      message_type: msgType,
-      body: file.name,
-      media_url: signed?.signedUrl ?? path,
-      media_mime_type: file.type,
-      media_size_bytes: file.size,
-      media_filename: file.name,
-    });
+    const { data: mediaMsg, error: insErr } = await supabase
+      .from('messages')
+      .insert({
+        conversation_id: activeConv.id,
+        sender_id: user.id,
+        message_type: msgType,
+        body: file.name,
+        media_url: signed?.signedUrl ?? path,
+        media_mime_type: file.type,
+        media_size_bytes: file.size,
+        media_filename: file.name,
+      })
+      .select('id')
+      .single();
     if (insErr) {
       setFeedback({ type: 'danger', text: `Attachment send failed: ${insErr.message}` });
     } else {
       await supabase.from('conversations').update({ last_message_at: new Date().toISOString() }).eq('id', activeConv.id);
+      if (mediaMsg?.id) {
+        void dispatchVerifiedNotification({ eventType: 'message', messageId: mediaMsg.id });
+      }
       loadMessages();
     }
     e.target.value = '';
@@ -525,15 +536,22 @@ export const ChatsPage: React.FC = () => {
         const { error: upErr } = await supabase.storage.from('chat-media').upload(path, blob);
         if (!upErr) {
           const { data: signed } = await supabase.storage.from('chat-media').createSignedUrl(path, 60 * 60 * 24 * 7);
-          await supabase.from('messages').insert({
-            conversation_id: activeConv.id,
-            sender_id: user.id,
-            message_type: 'voice',
-            body: 'Voice message',
-            media_url: signed?.signedUrl ?? path,
-            media_mime_type: 'audio/webm',
-            media_size_bytes: blob.size,
-          });
+          const { data: voiceMsg } = await supabase
+            .from('messages')
+            .insert({
+              conversation_id: activeConv.id,
+              sender_id: user.id,
+              message_type: 'voice',
+              body: 'Voice message',
+              media_url: signed?.signedUrl ?? path,
+              media_mime_type: 'audio/webm',
+              media_size_bytes: blob.size,
+            })
+            .select('id')
+            .single();
+          if (voiceMsg?.id) {
+            void dispatchVerifiedNotification({ eventType: 'message', messageId: voiceMsg.id });
+          }
           loadMessages();
         } else {
           setFeedback({ type: 'danger', text: `Voice upload failed: ${upErr.message}` });
@@ -1310,7 +1328,11 @@ export const ChatsPage: React.FC = () => {
                     onClick={async () => {
                       const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'voice_1to1' });
                       if (error) setFeedback({ type: 'danger', text: error.message });
-                      else navigate(`/calls?room=${encodeURIComponent((data as { room_code: string }).room_code)}`);
+                      else {
+                        const callRec = data as { id?: string; room_code: string };
+                        if (callRec.id) void dispatchVerifiedNotification({ eventType: 'call_incoming', callId: callRec.id });
+                        navigate(`/calls?room=${encodeURIComponent(callRec.room_code)}`);
+                      }
                     }}
                   >
                     <Phone size={13} /> Voice
@@ -1321,7 +1343,11 @@ export const ChatsPage: React.FC = () => {
                     onClick={async () => {
                       const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'video_1to1' });
                       if (error) setFeedback({ type: 'danger', text: error.message });
-                      else navigate(`/calls?room=${encodeURIComponent((data as { room_code: string }).room_code)}`);
+                      else {
+                        const callRec = data as { id?: string; room_code: string };
+                        if (callRec.id) void dispatchVerifiedNotification({ eventType: 'call_incoming', callId: callRec.id });
+                        navigate(`/calls?room=${encodeURIComponent(callRec.room_code)}`);
+                      }
                     }}
                   >
                     <Video size={13} /> Video

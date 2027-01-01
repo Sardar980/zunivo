@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { dispatchVerifiedNotification } from '../lib/notifications';
 import { EmptyState, LoadingBlock, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
 import type { FriendDirectoryUser, FriendsHubData } from '../types/database';
 
@@ -167,7 +168,11 @@ export const FriendsPage: React.FC = () => {
       setFeedback({ type: 'danger', text: error.message });
       return;
     }
+    const callId = (data as { id?: string } | null)?.id;
     const roomCode = (data as { room_code?: string } | null)?.room_code;
+    if (callId) {
+      void dispatchVerifiedNotification({ eventType: 'call_incoming', callId });
+    }
     navigate(roomCode ? `/calls?room=${encodeURIComponent(roomCode)}&autostart=1` : '/calls');
   };
 

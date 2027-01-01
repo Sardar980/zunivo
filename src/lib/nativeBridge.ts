@@ -15,6 +15,11 @@ interface ZunivoNativePluginInterface {
     isTablet: boolean;
   }>;
   getPendingShareIntent(): Promise<{ text?: string; uri?: string; mimeType?: string }>;
+  openNotificationSettings(): Promise<{ opened: boolean }>;
+  getNotificationPermissionStatus(): Promise<{ systemEnabled: boolean; runtimeGranted: boolean; sdkInt: number }>;
+  setActiveConversation(options: { conversationId: string }): Promise<{ ok: boolean }>;
+  dismissCallNotification(options: { callId: string }): Promise<{ ok: boolean }>;
+  consumePendingNativeState(): Promise<{ refreshedFcmToken: string | null; declinedCallId: string | null }>;
 }
 
 const ZunivoNative = registerPlugin<ZunivoNativePluginInterface>('ZunivoNative');
@@ -344,3 +349,70 @@ export function bindMobileKeyboardClass(): () => void {
     cleanups.forEach((fn) => fn());
   };
 }
+
+export async function openAndroidNotificationSettings(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ZunivoNative.openNotificationSettings();
+    return Boolean(res.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function getAndroidNotificationPermissionStatus(): Promise<{
+  platform: 'android' | 'web';
+  systemEnabled: boolean;
+  runtimeGranted: boolean;
+  webPermission?: NotificationPermission | 'unsupported';
+}> {
+  if (isNativeAndroid()) {
+    try {
+      const res = await ZunivoNative.getNotificationPermissionStatus();
+      return { platform: 'android', systemEnabled: res.systemEnabled, runtimeGranted: res.runtimeGranted };
+    } catch {
+      return { platform: 'android', systemEnabled: false, runtimeGranted: false };
+    }
+  }
+  if (typeof window !== 'undefined' && 'Notification' in window) {
+    const p = Notification.permission;
+    return {
+      platform: 'web',
+      systemEnabled: p === 'granted',
+      runtimeGranted: p === 'granted',
+      webPermission: p,
+    };
+  }
+  return { platform: 'web', systemEnabled: false, runtimeGranted: false, webPermission: 'unsupported' };
+}
+
+export async function setAndroidActiveConversation(conversationId: string): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await ZunivoNative.setActiveConversation({ conversationId });
+  } catch {
+    // ignore
+  }
+}
+
+export async function dismissAndroidCallNotification(callId: string): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await ZunivoNative.dismissCallNotification({ callId });
+  } catch {
+    // ignore
+  }
+}
+
+export async function consumePendingNativeAndroidState(): Promise<{
+  refreshedFcmToken: string | null;
+  declinedCallId: string | null;
+}> {
+  if (!isNativeAndroid()) return { refreshedFcmToken: null, declinedCallId: null };
+  try {
+    return await ZunivoNative.consumePendingNativeState();
+  } catch {
+    return { refreshedFcmToken: null, declinedCallId: null };
+  }
+}
+

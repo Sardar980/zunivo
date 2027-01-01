@@ -18,8 +18,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
 
-    <!-- Push Notifications (Android 13+) -->
+    <!-- Push Notifications & Incoming Call Full-Screen Alerts (Android 10-16) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- Media & Document Uploads (Scoped Storage Android 10-16) -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -94,6 +95,24 @@
             android:name=".ZunivoCallService"
             android:exported="false"
             android:foregroundServiceType="microphone|camera" />
+
+        <!-- Native Firebase Cloud Messaging Service (Foreground, Background, Terminated & Lock-Screen) -->
+        <service
+            android:name=".ZunivoFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Call Notification Decline Action Receiver -->
+        <receiver
+            android:name=".ZunivoCallActionReceiver"
+            android:exported="false" />
+
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="zunivo_messages" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

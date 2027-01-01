@@ -3,6 +3,7 @@ import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { getOrCreateDeviceIdentity, type DeviceIdentityKeys } from '../lib/e2ee';
 import {
+  consumePendingNativeAndroidState,
   getDeviceFingerprint,
   isNativeAndroid,
   listenAndroidAppState,
@@ -209,7 +210,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         await registerAndroidPushToken(
           async (fcmToken) => {
-            await supabase.from('user_devices').update({ fcm_token: fcmToken }).eq('id', dev.id).eq('user_id', uid);
+            await supabase.rpc('register_push_token', {
+              p_device_fingerprint: fp,
+              p_fcm_token: fcmToken,
+              p_platform: 'android',
+              p_device_name: deviceName,
+              p_app_version: '1.4.0',
+            });
           },
           (deepLinkPath) => {
             if (deepLinkPath.startsWith('/')) {
@@ -267,12 +274,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Sync Android app foreground/background lifecycle for accurate presence & fresh sessions on resume
+  // Sync Android app foreground/background lifecycle for accurate presence, fresh sessions, refreshed FCM tokens & declined calls
   useEffect(() => {
     const uid = user?.id;
     if (!uid || !isNativeAndroid()) return;
     let dispose: (() => void) | undefined;
 
+    const syncPendingNative = async () => {
+      const pending = await consumePendingNativeAndroidState();
+      if (pending.refreshedFcmToken) {
+        const fp = await getDeviceFingerprint();
+        await supabase.rpc('register_push_token', {
+          p_device_fingerprint: fp,
+          p_fcm_token: pending.refreshedFcmToken,
+          p_platform: 'android',
+          p_device_name: 'ZUNIVO Android Device',
+          p_app_version: '1.4.0',
+        });
+      }
+      if (pending.declinedCallId) {
+        await supabase.rpc('update_call_status', {
+          p_call_id: pending.declinedCallId,
+          p_status: 'declined',
+        });
+      }
+    };
+
+    void syncPendingNative();
     void listenAndroidAppState(async (isActive) => {
       try {
         const nowIso = new Date().toISOString();
@@ -282,6 +310,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .eq('id', uid);
         if (isActive) {
           await supabase.auth.getSession();
+          await syncPendingNative();
         }
       } catch {
         // ignore transient offline errors on resume
@@ -326,6 +355,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOutCurrent = async () => {
     const nowIso = new Date().toISOString();
     if (user?.id) {
+      try {
+        const fp = await getDeviceFingerprint();
+        await supabase.rpc('unregister_push_token', { p_device_fingerprint: fp });
+      } catch {
+        // ignore push cleanup errors on logout
+      }
       if (sessionRowIdRef.current) {
         await supabase
           .from('user_sessions')
@@ -359,6 +394,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const nowIso = new Date().toISOString();
     if (user?.id) {
       await Promise.all([
+        supabase.rpc('unregister_push_token', { p_device_fingerprint: '' }),
         supabase
           .from('user_sessions')
           .update({ is_current: false, revoked_at: nowIso })

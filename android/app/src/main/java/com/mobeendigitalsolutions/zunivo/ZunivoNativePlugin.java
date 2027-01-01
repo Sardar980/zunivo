@@ -1,14 +1,18 @@
 package com.mobeendigitalsolutions.zunivo;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
+import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSObject;
@@ -28,7 +32,8 @@ import javax.crypto.spec.GCMParameterSpec;
 /**
  * ZUNIVO Native Android Bridge Plugin
  * Provides Android Keystore AES-256-GCM secure token storage, Foreground Call Service bridge,
- * adaptive screen/tablet capability metrics, and incoming Android Share Intent access.
+ * adaptive screen/tablet capability metrics, Android notification settings & channel state,
+ * active-conversation suppression tracking, and incoming Android Share Intent access.
  */
 @CapacitorPlugin(name = "ZunivoNative")
 public class ZunivoNativePlugin extends Plugin {
@@ -37,6 +42,10 @@ public class ZunivoNativePlugin extends Plugin {
     public static String pendingShareText = null;
     public static String pendingShareUri = null;
     public static String pendingShareMime = null;
+    public static String activeConversationId = "";
+    public static boolean isAppInForeground = true;
+    public static String latestRefreshedFcmToken = null;
+    public static String pendingDeclinedCallId = null;
 
     private SecretKey getOrCreateKeystoreSecret() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
@@ -155,6 +164,71 @@ public class ZunivoNativePlugin extends Plugin {
         pendingShareText = null;
         pendingShareUri = null;
         pendingShareMime = null;
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent.setAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
+            } else {
+                intent.setAction(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                intent.setData(android.net.Uri.fromParts("package", getContext().getPackageName(), null));
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("opened", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not open Android notification settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getNotificationPermissionStatus(PluginCall call) {
+        boolean systemEnabled = NotificationManagerCompat.from(getContext()).areNotificationsEnabled();
+        boolean runtimeGranted = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runtimeGranted = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        JSObject ret = new JSObject();
+        ret.put("systemEnabled", systemEnabled);
+        ret.put("runtimeGranted", runtimeGranted);
+        ret.put("sdkInt", Build.VERSION.SDK_INT);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setActiveConversation(PluginCall call) {
+        activeConversationId = call.getString("conversationId", "");
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void dismissCallNotification(PluginCall call) {
+        String callId = call.getString("callId", "");
+        if (callId != null && !callId.isEmpty()) {
+            NotificationManagerCompat.from(getContext()).cancel(("call:" + callId).hashCode());
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void consumePendingNativeState(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("refreshedFcmToken", latestRefreshedFcmToken);
+        ret.put("declinedCallId", pendingDeclinedCallId);
+        latestRefreshedFcmToken = null;
+        pendingDeclinedCallId = null;
         call.resolve(ret);
     }
 }

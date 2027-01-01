@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { callEdgeFunction, supabase } from '../lib/supabase';
+import { dispatchVerifiedNotification } from '../lib/notifications';
 import { startAndroidCallService, stopAndroidCallService } from '../lib/nativeBridge';
 import { EmptyState, LoadingBlock, PermissionDeniedState } from '../components/StatusViews';
 import type { CallRecord, FriendsHubData, PublicProfile } from '../types/database';
@@ -330,6 +331,7 @@ export const CallsPage: React.FC = () => {
       return;
     }
     const record = data as CallRecord;
+    void dispatchVerifiedNotification({ eventType: 'call_incoming', callId: record.id });
     loadCalls();
     await connectP2PWebRTC(record, true);
   };
@@ -371,10 +373,17 @@ export const CallsPage: React.FC = () => {
   };
 
   const leaveCall = async () => {
+    const wasUnanswered = callStatus.state === 'waiting_peer' && !remoteConnected;
+    const closingCall = activeCall;
     cleanupMedia();
     await stopAndroidCallService();
-    if (activeCall) {
-      await supabase.from('calls').update({ status: 'ended', ended_at: new Date().toISOString() }).eq('id', activeCall.id);
+    if (closingCall) {
+      const nextStatus = wasUnanswered ? 'missed' : 'ended';
+      await supabase.rpc('update_call_status', { p_call_id: closingCall.id, p_status: nextStatus });
+      void dispatchVerifiedNotification({
+        eventType: wasUnanswered ? 'call_missed' : 'call_ended',
+        callId: closingCall.id,
+      });
     }
     setActiveCall(null);
     setCallStatus({ state: 'idle', message: '' });

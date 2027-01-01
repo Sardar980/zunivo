@@ -254,6 +254,33 @@ export interface NotificationItem {
   title: string;
   body: string;
   deep_link: string | null;
+  dedupe_key?: string | null;
+  metadata?: Record<string, unknown>;
   is_read: boolean;
   created_at: string;
+}
+
+export interface NotificationPreferences {
+  user_id?: string;
+  push_enabled: boolean;
+  messages_enabled: boolean;
+  group_messages_enabled: boolean;
+  calls_enabled: boolean;
+  voice_calls_enabled: boolean;
+  video_calls_enabled: boolean;
+  missed_calls_enabled: boolean;
+  friend_requests_enabled: boolean;
+  other_activity_enabled: boolean;
+  social_enabled: boolean;
+  stories_enabled: boolean;
+  live_enabled: boolean;
+  communities_enabled: boolean;
+  sound_enabled: boolean;
+  vibration_enabled: boolean;
+  previews_enabled: boolean;
+  lockscreen_previews_enabled: boolean;
+  quiet_hours_enabled: boolean;
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+  timezone_offset_minutes: number;
 }

@@ -15,6 +15,11 @@ import {
   resolveWallpaperPreset,
 } from '../src/lib/wallpapers';
 import { parseZunivoDeepLink } from '../src/lib/nativeBridge';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  isQuietHoursActiveLocal,
+  normalizeNotificationPrefs,
+} from '../src/lib/notifications';
 
 describe('ZUNIVO v1.3.0 Complete International Country Directory', () => {
   it('includes 190+ international countries with emoji flags and required priority dialing codes', () => {
@@ -122,3 +127,36 @@ describe('ZUNIVO v1.3.0 Android Deep Link & App Link Parser', () => {
     });
   });
 });
+
+describe('ZUNIVO v1.4.0 Notification Preferences & Expanded Wallpaper Catalog', () => {
+  it('includes 24 built-in presets including the 6 new v1.4.0 original artworks', () => {
+    expect(BUILTIN_WALLPAPERS.length).toBeGreaterThanOrEqual(24);
+    for (const id of ['sapphire-waves', 'hunza-dawn', 'carbon-lattice', 'zen-bamboo', 'ivory-marble', 'nordic-frost']) {
+      expect(resolveWallpaperPreset(id)?.imageUrl).toContain(`/wallpapers/${id}.jpg`);
+    }
+  });
+
+  it('normalizes all 12 independent notification toggles and evaluates overnight Quiet Hours accurately', () => {
+    const prefs = normalizeNotificationPrefs({
+      quiet_hours_enabled: true,
+      quiet_hours_start: '22:00:00',
+      quiet_hours_end: '07:00:00',
+      voice_calls_enabled: false,
+    });
+    expect(prefs.push_enabled).toBe(true);
+    expect(prefs.voice_calls_enabled).toBe(false);
+    expect(prefs.video_calls_enabled).toBe(true);
+    expect(prefs.quiet_hours_start).toBe('22:00');
+    expect(prefs.quiet_hours_end).toBe('07:00');
+
+    const lateNight = new Date('2027-01-01T23:15:00');
+    const earlyMorning = new Date('2027-01-01T05:30:00');
+    const midDay = new Date('2027-01-01T14:00:00');
+
+    expect(isQuietHoursActiveLocal(prefs, lateNight)).toBe(true);
+    expect(isQuietHoursActiveLocal(prefs, earlyMorning)).toBe(true);
+    expect(isQuietHoursActiveLocal(prefs, midDay)).toBe(false);
+    expect(isQuietHoursActiveLocal(DEFAULT_NOTIFICATION_PREFS, lateNight)).toBe(false);
+  });
+});
+

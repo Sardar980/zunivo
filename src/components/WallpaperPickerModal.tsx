@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Image as ImageIcon, Palette, RotateCcw, Sparkles, Upload, X } from 'lucide-react';
+import {
+  Check,
+  Image as ImageIcon,
+  Monitor,
+  Moon,
+  Palette,
+  RotateCcw,
+  Sparkles,
+  Sun,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { supabase } from '../lib/supabase';
@@ -8,6 +19,7 @@ import {
   BUILTIN_WALLPAPERS,
   getWallpaperSurfaceStyle,
   optimizeWallpaperFile,
+  resolveWallpaperPreset,
   type WallpaperCategory,
 } from '../lib/wallpapers';
 import type { AccentTheme } from '../types/database';
@@ -60,8 +72,8 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const gallerySectionRef = useRef<HTMLDivElement>(null);
 
-  // Sync modal state every time it opens or active conversation changes (prevents stale previous-chat state)
   useEffect(() => {
     if (!open) return;
     const effectiveScope: WallpaperTargetScope =
@@ -89,7 +101,6 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
     appearance.accentTheme,
   ]);
 
-  // Close cleanly on Escape key or Android hardware Back dispatch
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -103,13 +114,24 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
     () =>
       category === 'all'
         ? BUILTIN_WALLPAPERS
-        : BUILTIN_WALLPAPERS.filter((w) => w.category === category || (category === 'dark' && w.tone === 'dark') || (category === 'light' && w.tone === 'light')),
+        : BUILTIN_WALLPAPERS.filter(
+            (w) =>
+              w.category === category ||
+              (category === 'dark' && w.tone === 'dark') ||
+              (category === 'light' && w.tone === 'light'),
+          ),
     [category],
   );
 
   if (!open) return null;
 
   const previewStyle = getWallpaperSurfaceStyle(selectedValue, resolved, opacity);
+  const selectedPreset = resolveWallpaperPreset(selectedValue);
+  const selectedTitle = selectedPreset ? selectedPreset.name : 'Custom Uploaded Wallpaper';
+  const selectedDesc = selectedPreset
+    ? selectedPreset.description
+    : 'Your personal uploaded image stored securely in ZUNIVO Cloud Storage.';
+  const activeAccentObj = ACCENT_THEMES.find((a) => a.id === accent) ?? ACCENT_THEMES[0];
 
   const handleUploadCustom = async (file: File | null) => {
     if (!file) return;
@@ -165,7 +187,6 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
           setSaving(false);
           return;
         }
-        // Also persist opacity/accent if changed
         updateAppearance({ chatWallpaperOpacity: opacity, accentTheme: accent });
         if (user?.id) {
           await supabase
@@ -173,7 +194,9 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
             .update({ chat_wallpaper_opacity: opacity, accent_theme: accent, theme_preference: mode })
             .eq('id', user.id);
         }
-        await onApplied?.(isDefault ? 'Restored conversation wallpaper to your default.' : 'Updated wallpaper for this conversation.');
+        await onApplied?.(
+          isDefault ? 'Restored this chat to your default wallpaper.' : `Applied "${selectedTitle}" to this chat.`,
+        );
         setSaving(false);
         onClose();
         return;
@@ -204,8 +227,8 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
 
       await onApplied?.(
         scope === 'dashboard'
-          ? 'Dashboard background & theme saved.'
-          : 'Global chat wallpaper & theme saved for all chats.',
+          ? `Dashboard background "${selectedTitle}" & theme saved.`
+          : `Global chat wallpaper "${selectedTitle}" & theme saved for all chats.`,
       );
       setSaving(false);
       onClose();
@@ -216,29 +239,46 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
   };
 
   return (
-    <div className="z-modal-backdrop" onClick={() => !saving && onClose()} role="dialog" aria-modal="true" aria-label="ZUNIVO Wallpaper and Theme Studio">
+    <div
+      className="z-modal-backdrop"
+      onClick={() => !saving && onClose()}
+      role="dialog"
+      aria-modal="true"
+      aria-label="ZUNIVO Wallpaper Studio and Themes"
+    >
       <div
         className="z-modal"
         onClick={(e) => e.stopPropagation()}
         style={{
-          maxWidth: 760,
-          maxHeight: 'min(90dvh, 780px)',
+          maxWidth: 800,
+          maxHeight: 'min(92dvh, 840px)',
+          padding: 0,
           display: 'flex',
           flexDirection: 'column',
-          gap: 14,
-          padding: 18,
+          overflow: 'hidden',
         }}
       >
-        {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <Palette size={18} style={{ color: 'var(--brand-cobalt-bright)', flexShrink: 0 }} />
+        {/* Fixed Header */}
+        <div
+          style={{
+            padding: '14px 18px',
+            borderBottom: '1px solid var(--border-subtle)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexShrink: 0,
+            background: 'var(--bg-surface)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <Palette size={19} style={{ color: 'var(--brand-cobalt-bright)', flexShrink: 0 }} />
             <div style={{ minWidth: 0 }}>
               <h3 className="font-display truncate" style={{ fontSize: 'var(--text-base)', fontWeight: 800 }}>
-                ZUNIVO Appearance &amp; Wallpaper Studio
+                Wallpaper Studio &amp; Themes
               </h3>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                Preview before applying • Synced to your ZUNIVO account
+              <div className="truncate" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                ZUNIVO Appearance • Synced across sessions &amp; devices
               </div>
             </div>
           </div>
@@ -247,288 +287,399 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
           </button>
         </div>
 
-        {/* Scope Selector */}
-        <div className="z-hscroll" style={{ gap: 6 }}>
-          {conversationId && (
-            <button
-              type="button"
-              className={`z-btn z-btn-sm ${scope === 'single_chat' ? 'z-btn-primary' : 'z-btn-secondary'}`}
-              onClick={() => {
-                setScope('single_chat');
-                setSelectedValue(currentConversationWallpaper || appearance.chatWallpaper);
-              }}
-            >
-              This Chat{conversationTitle ? ` (${conversationTitle.slice(0, 14)})` : ''}
-            </button>
-          )}
-          <button
-            type="button"
-            className={`z-btn z-btn-sm ${scope === 'all_chats' ? 'z-btn-primary' : 'z-btn-secondary'}`}
-            onClick={() => {
-              setScope('all_chats');
-              setSelectedValue(appearance.chatWallpaper);
-            }}
-          >
-            All Chats Wallpaper
-          </button>
-          <button
-            type="button"
-            className={`z-btn z-btn-sm ${scope === 'dashboard' ? 'z-btn-primary' : 'z-btn-secondary'}`}
-            onClick={() => {
-              setScope('dashboard');
-              setSelectedValue(appearance.dashboardWallpaper);
-            }}
-          >
-            Dashboard Background
-          </button>
-        </div>
-
-        {errorMsg && <div className="z-alert danger" style={{ fontSize: 'var(--text-xs)' }}>{errorMsg}</div>}
-
-        {/* Live Preview Box */}
+        {/* Scrollable Structured Body (zero floating/overlapping controls) */}
         <div
           style={{
-            borderRadius: 'var(--radius-lg)',
-            border: '1px solid var(--border-strong)',
-            padding: 14,
-            minHeight: 132,
+            flex: 1,
+            overflowY: 'auto',
+            padding: 18,
             display: 'flex',
             flexDirection: 'column',
-            justifyContent: 'space-between',
-            gap: 10,
-            backgroundColor: 'var(--bg-canvas)',
-            ...previewStyle,
+            gap: 18,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <span className="z-pill info" style={{ backdropFilter: 'blur(10px)' }}>
-              <Sparkles size={11} /> Live Preview ({resolved} mode)
-            </span>
-            <div style={{ display: 'flex', gap: 4 }}>
-              {(['dark', 'light', 'system'] as const).map((tm) => (
+          {errorMsg && (
+            <div className="z-alert danger" style={{ fontSize: 'var(--text-xs)' }}>
+              {errorMsg}
+            </div>
+          )}
+
+          {/* 1. Target Scope (Clearly separates Per-Chat vs Global Chat vs Dashboard) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span className="z-label" style={{ marginBottom: 0 }}>Apply Wallpaper To</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {conversationId && (
                 <button
-                  key={tm}
                   type="button"
-                  onClick={() => setMode(tm)}
-                  className={`z-pill ${mode === tm ? 'info' : ''}`}
-                  style={{ textTransform: 'capitalize', cursor: 'pointer', backdropFilter: 'blur(8px)' }}
+                  className={`z-btn z-btn-sm ${scope === 'single_chat' ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                  onClick={() => {
+                    setScope('single_chat');
+                    setSelectedValue(currentConversationWallpaper || appearance.chatWallpaper);
+                  }}
                 >
-                  {tm}
+                  This Chat{conversationTitle ? ` (${conversationTitle.slice(0, 16)})` : ''}
                 </button>
-              ))}
+              )}
+              <button
+                type="button"
+                className={`z-btn z-btn-sm ${scope === 'all_chats' ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                onClick={() => {
+                  setScope('all_chats');
+                  setSelectedValue(appearance.chatWallpaper);
+                }}
+              >
+                Global All Chats
+              </button>
+              <button
+                type="button"
+                className={`z-btn z-btn-sm ${scope === 'dashboard' ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                onClick={() => {
+                  setScope('dashboard');
+                  setSelectedValue(appearance.dashboardWallpaper);
+                }}
+              >
+                Global Dashboard Background
+              </button>
             </div>
           </div>
 
-          {scope === 'dashboard' ? (
+          {/* 2. Top Preview Card + Current Wallpaper Info + Primary Change/Upload Actions */}
+          <div
+            className="z-card-elevated"
+            style={{
+              padding: 14,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
             <div
-              className="z-card"
               style={{
-                background: 'var(--bg-glass)',
-                backdropFilter: 'blur(16px)',
-                padding: 12,
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
+                flexWrap: 'wrap',
                 gap: 10,
               }}
             >
-              <div>
-                <div className="font-display" style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
-                  ZUNIVO Dashboard Surface
+              <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--brand-cobalt-bright)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Current Preview
                 </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                  Glass cards remain crisp and legible over your chosen backdrop.
+                <div className="font-display truncate" style={{ fontSize: 'var(--text-base)', fontWeight: 800 }}>
+                  {selectedTitle}
                 </div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>{selectedDesc}</div>
               </div>
-              <span className="z-pill success">Ready</span>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div
-                style={{
-                  alignSelf: 'flex-start',
-                  padding: '7px 12px',
-                  borderRadius: '14px 14px 14px 4px',
-                  background: 'var(--bubble-peer)',
-                  color: 'var(--bubble-peer-text)',
-                  fontSize: 'var(--text-xs)',
-                  maxWidth: '78%',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                Salam! How does this ZUNIVO wallpaper look?
-              </div>
-              <div
-                style={{
-                  alignSelf: 'flex-end',
-                  padding: '7px 12px',
-                  borderRadius: '14px 14px 4px 14px',
-                  background:
-                    resolved === 'dark'
-                      ? (ACCENT_THEMES.find((a) => a.id === accent)?.bubbleDark ?? 'var(--bubble-own)')
-                      : (ACCENT_THEMES.find((a) => a.id === accent)?.bubbleLight ?? 'var(--bubble-own)'),
-                  color: '#ffffff',
-                  fontSize: 'var(--text-xs)',
-                  maxWidth: '78%',
-                }}
-              >
-                Clean, ultra-legible, and synced across devices.
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Accent & Opacity Controls */}
-        <div className="z-grid-2" style={{ gap: 10 }}>
-          <div className="z-card-elevated" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-secondary)' }}>Accent Theme</div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              {ACCENT_THEMES.map((a) => (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
-                  key={a.id}
                   type="button"
-                  onClick={() => setAccent(a.id)}
-                  title={a.label}
-                  aria-label={a.label}
-                  style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: '999px',
-                    background: a.primary,
-                    border: accent === a.id ? '2px solid var(--text-primary)' : '2px solid transparent',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#fff',
-                  }}
+                  className="z-btn z-btn-secondary z-btn-sm"
+                  onClick={() => gallerySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
                 >
-                  {accent === a.id && <Check size={13} />}
+                  <ImageIcon size={13} /> Change Wallpaper
                 </button>
-              ))}
+                <button
+                  type="button"
+                  className="z-btn z-btn-secondary z-btn-sm"
+                  disabled={uploading || !user}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <Upload size={13} /> {uploading ? 'Optimizing...' : 'Upload Your Own Wallpaper'}
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="z-card-elevated" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 700, color: 'var(--text-secondary)' }}>
-              <span>Wallpaper Visibility</span>
-              <span className="font-mono">{Math.round(opacity * 100)}%</span>
-            </div>
-            <input
-              type="range"
-              min={0.15}
-              max={0.85}
-              step={0.05}
-              value={opacity}
-              onChange={(e) => setOpacity(Number(e.target.value))}
-              style={{ width: '100%', accentColor: 'var(--brand-cobalt)' }}
-            />
-          </div>
-        </div>
+            {/* Clean Preview Stage */}
+            <div
+              style={{
+                borderRadius: 'var(--radius-lg)',
+                border: '1px solid var(--border-strong)',
+                padding: 16,
+                minHeight: 144,
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                gap: 12,
+                backgroundColor: 'var(--bg-canvas)',
+                ...previewStyle,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <span className="z-pill info" style={{ backdropFilter: 'blur(10px)' }}>
+                  <Sparkles size={11} /> Live Preview • {resolved === 'dark' ? 'Dark' : 'Light'} Mode
+                </span>
+                <span className="z-pill" style={{ backdropFilter: 'blur(10px)' }}>
+                  Intensity {Math.round(opacity * 100)}%
+                </span>
+              </div>
 
-        {/* Category Filter + Custom Upload */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div className="z-hscroll" style={{ flex: 1, minWidth: 0, gap: 6 }}>
-            {CATEGORIES.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                className={`z-pill ${category === c.id ? 'info' : ''}`}
-                style={{ cursor: 'pointer' }}
-                onClick={() => setCategory(c.id)}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            hidden
-            onChange={(e) => {
-              const picked = e.target.files?.[0] ?? null;
-              e.target.value = '';
-              void handleUploadCustom(picked);
-            }}
-          />
-          <button
-            type="button"
-            className="z-btn z-btn-secondary z-btn-sm"
-            disabled={uploading || !user}
-            onClick={() => fileRef.current?.click()}
-          >
-            <Upload size={13} /> {uploading ? 'Optimizing...' : 'Upload Own'}
-          </button>
-        </div>
-
-        {/* Built-in Wallpaper Gallery */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))',
-            gap: 10,
-            overflowY: 'auto',
-            paddingRight: 2,
-            minHeight: 150,
-          }}
-        >
-          {visiblePresets.map((wp) => {
-            const active = selectedValue === wp.id;
-            return (
-              <button
-                key={wp.id}
-                type="button"
-                onClick={() => setSelectedValue(wp.id)}
-                style={{
-                  position: 'relative',
-                  borderRadius: 'var(--radius-md)',
-                  overflow: 'hidden',
-                  border: active ? '2px solid var(--brand-cobalt-bright)' : '1px solid var(--border-subtle)',
-                  aspectRatio: '16 / 10',
-                  background: wp.kind === 'gradient' ? wp.cssBackground : 'var(--bg-elevated)',
-                  padding: 0,
-                  textAlign: 'left',
-                }}
-              >
-                {wp.kind === 'image' && wp.imageUrl && (
-                  <img
-                    src={wp.imageUrl}
-                    alt={wp.name}
-                    loading="lazy"
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
-                )}
-                {wp.kind === 'default' && (
-                  <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
-                    <ImageIcon size={20} />
-                  </div>
-                )}
+              {scope === 'dashboard' ? (
                 <div
+                  className="z-card"
                   style={{
-                    position: 'absolute',
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    padding: '4px 7px',
-                    background: 'linear-gradient(180deg, transparent, rgba(5,8,14,0.82))',
-                    color: '#f8fafc',
-                    fontSize: 10.5,
-                    fontWeight: 600,
+                    background: 'var(--bg-glass)',
+                    backdropFilter: 'blur(16px)',
+                    padding: 12,
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    gap: 10,
                   }}
                 >
-                  <span className="truncate">{wp.name}</span>
-                  {active && <Check size={12} style={{ color: '#60a5fa', flexShrink: 0 }} />}
+                  <div style={{ minWidth: 0 }}>
+                    <div className="font-display truncate" style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+                      ZUNIVO Dashboard Glass Surface
+                    </div>
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                      Cards stay readable and crisp over your background.
+                    </div>
+                  </div>
+                  <span className="z-pill success">Ready</span>
                 </div>
-              </button>
-            );
-          })}
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div
+                    style={{
+                      alignSelf: 'flex-start',
+                      padding: '8px 12px',
+                      borderRadius: '14px 14px 14px 4px',
+                      background: 'var(--bubble-peer)',
+                      color: 'var(--bubble-peer-text)',
+                      fontSize: 'var(--text-xs)',
+                      maxWidth: '82%',
+                    }}
+                  >
+                    Salam! How does the new ZUNIVO wallpaper look?
+                  </div>
+                  <div
+                    style={{
+                      alignSelf: 'flex-end',
+                      padding: '8px 12px',
+                      borderRadius: '14px 14px 4px 14px',
+                      background: resolved === 'dark' ? activeAccentObj.bubbleDark : activeAccentObj.bubbleLight,
+                      color: '#ffffff',
+                      fontSize: 'var(--text-xs)',
+                      maxWidth: '82%',
+                    }}
+                  >
+                    Clean, sharp, and perfectly readable on every screen.
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Opacity Slider */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <label htmlFor="z-wp-opacity" style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Wallpaper Brightness / Scrim ({Math.round(opacity * 100)}%)
+              </label>
+              <input
+                id="z-wp-opacity"
+                type="range"
+                min={0.12}
+                max={0.85}
+                step={0.03}
+                value={opacity}
+                onChange={(e) => setOpacity(Number(e.target.value))}
+                style={{ flex: '1 1 180px', maxWidth: 280, accentColor: activeAccentObj.primary }}
+              />
+            </div>
+          </div>
+
+          {/* 3. Clearly Separated Themes & Accent Color Section */}
+          <div className="z-grid-2" style={{ gap: 12 }}>
+            <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Theme Mode
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button
+                  type="button"
+                  className={`z-btn z-btn-sm ${mode === 'light' ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                  onClick={() => setMode('light')}
+                  style={{ flex: '1 1 105px' }}
+                >
+                  <Sun size={13} /> Light Theme
+                </button>
+                <button
+                  type="button"
+                  className={`z-btn z-btn-sm ${mode === 'dark' ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                  onClick={() => setMode('dark')}
+                  style={{ flex: '1 1 105px' }}
+                >
+                  <Moon size={13} /> Dark Theme
+                </button>
+                <button
+                  type="button"
+                  className={`z-btn z-btn-sm ${mode === 'system' ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                  onClick={() => setMode('system')}
+                  style={{ flex: '1 1 125px' }}
+                >
+                  <Monitor size={13} /> System Default
+                </button>
+              </div>
+            </div>
+
+            <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Accent Color — {activeAccentObj.label}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {ACCENT_THEMES.map((a) => {
+                  const selected = accent === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => setAccent(a.id)}
+                      aria-label={a.label}
+                      title={a.label}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '5px 9px',
+                        borderRadius: 'var(--radius-full)',
+                        border: selected ? `2px solid ${a.bright}` : '1px solid var(--border-subtle)',
+                        background: selected ? 'var(--bg-hover)' : 'var(--bg-surface)',
+                        fontSize: 11,
+                        fontWeight: 600,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 12,
+                          height: 12,
+                          borderRadius: '50%',
+                          background: a.primary,
+                          display: 'inline-block',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span>{a.label.split(' ')[1] || a.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* 4. Built-in Wallpapers Section (Clean Header + Category Strip + Responsive Grid) */}
+          <div ref={gallerySectionRef} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h4 className="font-display" style={{ fontSize: 'var(--text-sm)', fontWeight: 800 }}>
+                Built-in Wallpapers ({visiblePresets.length})
+              </h4>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  const picked = e.target.files?.[0] ?? null;
+                  e.target.value = '';
+                  void handleUploadCustom(picked);
+                }}
+              />
+              {!user && (
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Sign in to upload custom wallpapers</span>
+              )}
+            </div>
+
+            <div className="z-hscroll" style={{ gap: 6, paddingBottom: 2 }}>
+              {CATEGORIES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`z-pill ${category === c.id ? 'info' : ''}`}
+                  style={{ cursor: 'pointer', flexShrink: 0 }}
+                  onClick={() => setCategory(c.id)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(136px, 1fr))',
+                gap: 10,
+              }}
+            >
+              {visiblePresets.map((wp) => {
+                const active = selectedValue === wp.id;
+                return (
+                  <button
+                    key={wp.id}
+                    type="button"
+                    onClick={() => setSelectedValue(wp.id)}
+                    style={{
+                      position: 'relative',
+                      borderRadius: 'var(--radius-md)',
+                      overflow: 'hidden',
+                      border: active ? `2px solid ${activeAccentObj.bright}` : '1px solid var(--border-subtle)',
+                      aspectRatio: '16 / 10',
+                      background: wp.kind === 'gradient' ? wp.cssBackground : 'var(--bg-elevated)',
+                      padding: 0,
+                      textAlign: 'left',
+                    }}
+                  >
+                    {wp.kind === 'image' && wp.imageUrl && (
+                      <img
+                        src={wp.imageUrl}
+                        alt={wp.name}
+                        loading="lazy"
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    )}
+                    {wp.kind === 'default' && (
+                      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
+                        <ImageIcon size={20} />
+                      </div>
+                    )}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        padding: '5px 8px',
+                        background: 'linear-gradient(180deg, transparent, rgba(5,8,14,0.86))',
+                        color: '#f8fafc',
+                        fontSize: 11,
+                        fontWeight: 600,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <span className="truncate">{wp.name}</span>
+                      {active && <Check size={13} style={{ color: '#60a5fa', flexShrink: 0 }} />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        {/* Footer Actions */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', borderTop: '1px solid var(--border-subtle)', paddingTop: 10 }}>
+        {/* Sticky Footer Bar (Always visible, never overlapped) */}
+        <div
+          style={{
+            padding: '12px 18px',
+            borderTop: '1px solid var(--border-subtle)',
+            background: 'var(--bg-surface)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            flexShrink: 0,
+          }}
+        >
           <button
             type="button"
             className="z-btn z-btn-ghost z-btn-sm"
@@ -544,7 +695,7 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
               Cancel
             </button>
             <button type="button" className="z-btn z-btn-primary z-btn-sm" onClick={handleApply} disabled={saving}>
-              {saving ? 'Saving...' : 'Apply Wallpaper'}
+              {saving ? 'Saving...' : 'Apply'}
             </button>
           </div>
         </div>
