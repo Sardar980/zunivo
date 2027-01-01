@@ -1,0 +1,15 @@
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  use_external_ip: true
+keys:
+  # Generate real keys with: livekit-server generate-keys
+  # Then set LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET in Supabase Edge Secrets
+  REPLACE_WITH_YOUR_API_KEY: REPLACE_WITH_YOUR_LONG_RANDOM_SECRET
+logging:
+  level: info
+room:
+  auto_create: true
+  max_participants: 100

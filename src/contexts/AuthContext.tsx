@@ -87,6 +87,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (dev?.id) {
         setDeviceId(dev.id);
+        await supabase.from('user_sessions').insert({
+          user_id: uid,
+          device_id: dev.id,
+          user_agent: (navigator.userAgent || '').slice(0, 240),
+          is_current: true,
+          last_seen_at: new Date().toISOString(),
+        });
       }
     } catch {
       // Non-blocking in constrained environments

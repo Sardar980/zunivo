@@ -90,7 +90,7 @@ export const BrandFooter: React.FC<{ compact?: boolean }> = ({ compact = false }
   <footer className="z-brand-footer" aria-label="ZUNIVO Brand Attribution">
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
       <span className="font-display" style={{ fontWeight: 700, letterSpacing: '0.12em', color: 'var(--text-secondary)' }}>
-        ZUNIVO v1.0.0
+        ZUNIVO v1.1.0
       </span>
       <span>•</span>
       <span>One World. Every Connection.</span>

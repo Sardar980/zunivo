@@ -126,11 +126,10 @@ export const ClipsPage: React.FC = () => {
   const handleInteract = async (clip: Clip, type: 'like' | 'save') => {
     if (!user?.id) return;
     const { error } = await supabase.from('clip_interactions').insert({ clip_id: clip.id, user_id: user.id, interaction_type: type });
-    if (!error) {
-      const col = type === 'like' ? { likes_count: clip.likes_count + 1 } : { saves_count: clip.saves_count + 1 };
-      await supabase.from('clips').update(col).eq('id', clip.id);
-      loadData();
+    if (error) {
+      await supabase.from('clip_interactions').delete().eq('clip_id', clip.id).eq('user_id', user.id).eq('interaction_type', type);
     }
+    loadData();
   };
 
   return (

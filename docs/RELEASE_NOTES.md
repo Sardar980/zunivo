@@ -1,17 +1,24 @@
-# ZUNIVO v1.0.0 — Release Notes
+# ZUNIVO v1.1.0 — Production Readiness & Free-First Upgrade Release Notes
 
 **Release Date:** January 1, 2027  
-**Version:** `1.0.0` (Android `versionCode: 1`, Package `com.mobeendigitalsolutions.zunivo`)  
+**Version:** `1.1.0` (Android `versionCode: 2`, Package `com.mobeendigitalsolutions.zunivo`)  
 **Creator:** DESIGNED & DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS
 
-## What's Included in v1.0.0
-1. **Brand Identity**: Custom brushed titanium 3D interlocking emblem (dark/light/vector/adaptive Android icons), splash animation, fluid typography, and consistent dark/light glassmorphic UI.
-2. **Universal Responsive Architecture**: Tested across 11 viewports (`320x568` through `1366x900`) covering compact phones, standard/large phones, foldables, tablets, and desktop browsers with zero horizontal overflow.
-3. **Authentication & Identity**: Country-code E.164 phone OTP flow (`auth-phone-otp`), Email/Password registration & login, Google OAuth & account linking, trusted device registry, active session management, GDPR JSON data export, and account deletion.
-4. **Private Messaging (E2EE)**: 1:1 & group chats, WebCrypto ECDH-P256 + HKDF-SHA-256 + AES-256-GCM encryption, Safety Number verification, voice notes, photo/video/PDF uploads, replies, reactions, edits, delete-for-me/everyone (60m), pin/star, search, disappearing messages, and PBKDF2-encrypted backups.
-5. **Voice & Video Calling**: LiveKit SFU WebRTC client & HS256 token Edge Function, 1:1/group/audio rooms, scheduling, room links, gallery/speaker view, waiting room, audio-only fallback, and native Android Foreground Call Service (`ZunivoCallService`).
-6. **Social Ecosystem**: Home Feed, Explore, ZUNIVO Clips (trim/filter/aspect-ratio/licensed CC0 audio), 24-hour Stories (Close Friends/Highlights), Live Broadcasts + Realtime Chat, and Communities with Announcement/Topic/Voice channels & Polls.
-7. **Universal Social Share Studio**: Multi-platform drafts, native ZUNIVO Feed/Stories publishing, Android/Web Native Share Sheet, and official OAuth/deep-link status for TikTok, Instagram, Facebook, YouTube, WhatsApp, and Telegram.
-8. **Server-Side AI Assistant**: 10-task Edge Function gateway with fail-closed provider transparency.
-9. **Creator Hub & Super Admin Control Center**: Live DB analytics, verification requests, RBAC moderation queue, feature flags, and audit logs.
-10. **Native Android App**: Signed Release APK & Google Play AAB targeting Android 10–16 (API 29–36) with Android Keystore AES-256-GCM storage, Foreground Call Service, deep links (`zunivo://`), and incoming Android Share Intents.
+## Highlights in v1.1.0
+1. **Security & Database Hardening (Migrations `006`–`009`):**
+   - Added `messages_guard_update` trigger preventing non-senders from editing/deleting another user's messages while enforcing a server-side 60-minute Delete-for-Everyone limit and allowing safe FK `ON DELETE SET NULL` GDPR cascades.
+   - Eliminated self-referential `profiles` RLS recursion and added `SECURITY INVOKER` `profiles_guard_privileged` trigger blocking unauthorized role/verification/tier self-escalation.
+   - Added atomic Postgres triggers for cross-user Post likes/comments, Clip likes/saves, Community member counts, and Conversation unread badges.
+   - Scoped `chat-media` Storage read access to verified conversation participants (`private.is_chat_media_participant`).
+   - Upgraded `account-data-ops` v2 to purge all user-owned storage files across 7 buckets before permanent GDPR account deletion.
+2. **Free-First Real-Time Voice & Video Calling:**
+   - Added **Free 1:1 WebRTC P2P calling** over Supabase Realtime signaling + public Google STUN (`$0` on standard NATs) with local + remote streams, ICE status, reconnection, and real-time in-call chat.
+   - Included ready-to-deploy **Self-Hosted LiveKit SFU + Coturn TURN** Docker Compose stack (`infra/livekit-selfhosted/`) as a `$0` SaaS alternative for multi-party rooms.
+3. **Free-First AI Architecture (`ai-assistant` v2):**
+   - Strict `autoPaidSwitch: false` policy prioritizing Self-Hosted Ollama, Google Gemini AI Studio Free, Groq Free, and OpenRouter `:free` models (zero credit card required), plus free on-device deterministic tools and browser Web Speech API voice-to-text.
+4. **Auth, Messaging & Android v1.1.0 Polish:**
+   - Live message read receipts (`message_receipts`), active `user_sessions` recording, individual device revocation, linked identity viewer, in-app password update, React.lazy route code-splitting, and Android `adjustResize` + `hardwareAccelerated` optimization.
+5. **Verified Real-World Testing:**
+   - **20/20** live two-user integration, E2EE, Storage, atomic social, RLS attack, and GDPR export/deletion checks **PASSED** against Supabase.
+   - **6/6** Vitest cryptography/validation tests **PASSED**.
+   - **53/53** Playwright 11-viewport responsive checks **PASSED**.

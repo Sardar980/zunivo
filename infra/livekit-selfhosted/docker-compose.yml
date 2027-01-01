@@ -1,0 +1,25 @@
+# ZUNIVO Self-Hosted LiveKit SFU + Coturn TURN Stack ($0 SaaS Fee)
+# Run on any Oracle Cloud Always-Free ARM VPS (4 OCPU / 24 GB RAM) or low-cost Linux VPS.
+# Usage: docker compose up -d
+
+services:
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    network_mode: host
+    command: --config /etc/livekit.yaml
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+
+  coturn:
+    image: coturn/coturn:latest
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -n
+      - --log-file=stdout
+      - --realm=turn.zunivo.app
+      - --lt-cred-mech
+      - --user=zunivo:CHANGE_THIS_STRONG_TURN_PASSWORD
+      - --min-port=49152
+      - --max-port=65535

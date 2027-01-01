@@ -138,14 +138,10 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
     const { error: rErr } = await supabase
       .from('post_reactions')
       .insert({ post_id: post.id, user_id: user.id, reaction_type: 'like' });
-    if (!rErr) {
-      await supabase.from('posts').update({ likes_count: post.likes_count + 1 }).eq('id', post.id);
-      loadFeed();
-    } else {
+    if (rErr) {
       await supabase.from('post_reactions').delete().eq('post_id', post.id).eq('user_id', user.id);
-      await supabase.from('posts').update({ likes_count: Math.max(0, post.likes_count - 1) }).eq('id', post.id);
-      loadFeed();
     }
+    loadFeed();
   };
 
   const handleBookmark = async (postId: string) => {
@@ -174,7 +170,6 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
   const submitComment = async (post: Post) => {
     if (!user?.id || !commentText.trim()) return;
     await supabase.from('post_comments').insert({ post_id: post.id, author_id: user.id, content: commentText.trim() });
-    await supabase.from('posts').update({ comments_count: post.comments_count + 1 }).eq('id', post.id);
     setCommentText('');
     openComments(post.id);
     loadFeed();
@@ -213,7 +208,7 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
             />
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="z-pill info">ZUNIVO v1.0.0</span>
+                <span className="z-pill info">ZUNIVO v1.1.0</span>
                 <span style={{ fontSize: 'var(--text-xs)', color: '#94a3b8' }}>Global Social Communication Super App</span>
               </div>
               <h2 className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>

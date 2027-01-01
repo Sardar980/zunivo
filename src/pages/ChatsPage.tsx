@@ -172,13 +172,30 @@ export const ChatsPage: React.FC = () => {
     setLoadingMsgs(true);
     const { data } = await supabase
       .from('messages')
-      .select('*, sender:profiles(*), reactions:message_reactions(id,user_id,emoji)')
+      .select('*, sender:profiles(*), reactions:message_reactions(id,user_id,emoji), receipts:message_receipts(user_id,delivered_at,read_at)')
       .eq('conversation_id', activeConv.id)
       .order('created_at', { ascending: true })
       .limit(150);
 
-    const list = (data ?? []) as unknown as Message[];
+    const list = (data ?? []) as unknown as Array<Message & { receipts?: Array<{ user_id: string; read_at: string | null }> }>;
     setMessages(list);
+
+    // Clear own unread count and upsert read receipts for incoming messages
+    await supabase
+      .from('conversation_participants')
+      .update({ unread_count: 0, last_read_at: new Date().toISOString() })
+      .eq('conversation_id', activeConv.id)
+      .eq('user_id', user.id);
+
+    if (profile?.read_receipts_enabled) {
+      const incomingIds = list.filter((m) => m.sender_id !== user.id).slice(-25).map((m) => m.id);
+      if (incomingIds.length > 0) {
+        await supabase.from('message_receipts').upsert(
+          incomingIds.map((mid) => ({ message_id: mid, user_id: user.id, read_at: new Date().toISOString() })),
+          { onConflict: 'message_id,user_id' },
+        );
+      }
+    }
 
     const { key, peerPubJwk } = await resolveConversationKey(activeConv);
     if (e2eeKeys && peerPubJwk) {
@@ -201,7 +218,7 @@ export const ChatsPage: React.FC = () => {
       setDecryptedMap(dec);
     }
     setLoadingMsgs(false);
-  }, [activeConv, user?.id, resolveConversationKey, e2eeKeys]);
+  }, [activeConv, user?.id, profile?.read_receipts_enabled, resolveConversationKey, e2eeKeys]);
 
   useEffect(() => {
     loadMessages();

@@ -6,7 +6,7 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    allowNavigation: ['rhtdnscduxkvgqmshkje.supabase.co', 'zunivo.vercel.app'],
+    allowNavigation: ['rhtdnscduxkvgqmshkje.supabase.co', 'zunivo-lake.vercel.app'],
   },
   android: {
     allowMixedContent: false,

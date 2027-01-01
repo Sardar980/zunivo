@@ -32,6 +32,8 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
   const [callPrivacy, setCallPrivacy] = useState(profile?.call_privacy ?? 'everyone');
 
   const [devices, setDevices] = useState<Array<{ id: string; device_name: string; platform: string; e2ee_key_fingerprint: string | null; last_active_at: string }>>([]);
+  const [identities, setIdentities] = useState<Array<{ id: string; provider: string; identity_data?: Record<string, unknown> }>>([]);
+  const [newPassword, setNewPassword] = useState('');
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [quietHours, setQuietHours] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -54,19 +56,41 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
 
   const loadAccountMeta = useCallback(async () => {
     if (!user?.id) return;
-    const [{ data: devData }, { data: notifData }, { data: prefData }] = await Promise.all([
+    const [{ data: devData }, { data: notifData }, { data: prefData }, idRes] = await Promise.all([
       supabase.from('user_devices').select('id,device_name,platform,e2ee_key_fingerprint,last_active_at').eq('user_id', user.id).is('revoked_at', null),
       supabase.from('notifications').select('*').eq('recipient_id', user.id).order('created_at', { ascending: false }).limit(40),
       supabase.from('notification_preferences').select('quiet_hours_enabled').eq('user_id', user.id).maybeSingle(),
+      supabase.auth.getUserIdentities(),
     ]);
     setDevices((devData ?? []) as Array<{ id: string; device_name: string; platform: string; e2ee_key_fingerprint: string | null; last_active_at: string }>);
     setNotifications((notifData ?? []) as NotificationItem[]);
     if (prefData) setQuietHours(Boolean(prefData.quiet_hours_enabled));
+    setIdentities((idRes.data?.identities ?? []) as Array<{ id: string; provider: string; identity_data?: Record<string, unknown> }>);
   }, [user?.id]);
 
   useEffect(() => {
     loadAccountMeta();
   }, [loadAccountMeta]);
+
+  const handleUpdatePassword = async () => {
+    if (newPassword.length < 8) {
+      setStatusMsg('New password must be at least 8 characters.');
+      return;
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) setStatusMsg(`Password update failed: ${error.message}`);
+    else {
+      setNewPassword('');
+      setStatusMsg('Password updated successfully.');
+    }
+  };
+
+  const handleRevokeDevice = async (devId: string) => {
+    if (!user?.id) return;
+    await supabase.from('user_devices').update({ revoked_at: new Date().toISOString() }).eq('id', devId).eq('user_id', user.id);
+    setStatusMsg('Device revoked from trusted E2EE registry.');
+    loadAccountMeta();
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -247,19 +271,37 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
 
           <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Laptop size={16} /> Trusted Devices &amp; Active Sessions
+              <Laptop size={16} /> Trusted Devices, Linked Accounts &amp; Active Sessions
             </h3>
+            {identities.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {identities.map((idn) => (
+                  <span key={idn.id} className="z-pill info">Linked: {idn.provider}</span>
+                ))}
+              </div>
+            )}
             {devices.map((d) => (
-              <div key={d.id} className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <div key={d.id} className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div>
                   <strong>{d.device_name}</strong> ({d.platform})
                   <div className="font-mono" style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>
-                    Key ID: {d.e2ee_key_fingerprint?.slice(0, 23) ?? 'Registered'}
+                    Key ID: {d.e2ee_key_fingerprint?.slice(0, 23) ?? 'Registered'} • Active {new Date(d.last_active_at).toLocaleDateString()}
                   </div>
                 </div>
-                <span style={{ color: 'var(--text-muted)' }}>Active {new Date(d.last_active_at).toLocaleDateString()}</span>
+                <button type="button" className="z-btn z-btn-ghost z-btn-sm" onClick={() => handleRevokeDevice(d.id)}>Revoke</button>
               </div>
             ))}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                type="password"
+                className="z-input"
+                style={{ maxWidth: 260 }}
+                placeholder="New password (min 8 chars)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={handleUpdatePassword}>Update Password</button>
+            </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={handleLinkGoogle}>Link Google Account</button>
               <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={signOutCurrent}><LogOut size={14} /> Log Out This Device</button>
@@ -323,7 +365,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
           <BrandMark variant="vertical" size={64} showTagline />
           <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong>Brand &amp; Creator Information</strong>
-            <div>Product: ZUNIVO — Global Social Communication Super App (Version 1.0.0)</div>
+            <div>Product: ZUNIVO — Global Social Communication Super App (Version 1.1.0)</div>
             <div>Tagline: One World. Every Connection.</div>
             <div>Creator &amp; Owner: DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS</div>
             <div>Android Package ID: <span className="font-mono">com.mobeendigitalsolutions.zunivo</span></div>
