@@ -215,7 +215,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               p_fcm_token: fcmToken,
               p_platform: 'android',
               p_device_name: deviceName,
-              p_app_version: '1.4.0',
+              p_app_version: '1.4.1',
             });
           },
           (deepLinkPath) => {

@@ -15,3 +15,10 @@ coverage/
 playwright-report/
 test-results/
 supabase/.temp/
+
+# Firebase local Android config & private Admin SDK credentials (never commit publicly)
+google-services.json
+android/app/google-services.json
+*firebase-adminsdk*.json
+*-service-account*.json
+
