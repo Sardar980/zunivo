@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Calendar, MessageSquare, Radio, Send, Shield, Users } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { fetchPublicProfilesMap } from '../lib/identity';
 import { EmptyState, LoadingBlock } from '../components/StatusViews';
 import type { LiveStream } from '../types/database';
 
@@ -20,8 +21,10 @@ export const LivePage: React.FC = () => {
 
   const loadStreams = useCallback(async () => {
     setLoading(true);
-    const { data } = await supabase.from('live_streams').select('*, host:profiles(*)').order('created_at', { ascending: false }).limit(20);
-    setStreams((data ?? []) as unknown as LiveStream[]);
+    const { data } = await supabase.from('live_streams').select('*').order('created_at', { ascending: false }).limit(20);
+    const rows = (data ?? []) as unknown as LiveStream[];
+    const profMap = await fetchPublicProfilesMap(rows.map((r) => r.host_id));
+    setStreams(rows.map((r) => ({ ...r, host: profMap[r.host_id] as unknown as LiveStream['host'] })));
     setLoading(false);
   }, []);
 
@@ -34,11 +37,13 @@ export const LivePage: React.FC = () => {
     const loadChat = async () => {
       const { data } = await supabase
         .from('live_chat_messages')
-        .select('id, content, created_at, sender:profiles(username)')
+        .select('id, sender_id, content, created_at')
         .eq('stream_id', activeStream.id)
         .order('created_at', { ascending: true })
         .limit(100);
-      setChatMsgs((data ?? []) as unknown as Array<{ id: string; content: string; created_at: string; sender?: { username: string } }>);
+      const rows = (data ?? []) as Array<{ id: string; sender_id: string; content: string; created_at: string }>;
+      const profMap = await fetchPublicProfilesMap(rows.map((r) => r.sender_id));
+      setChatMsgs(rows.map((r) => ({ id: r.id, content: r.content, created_at: r.created_at, sender: profMap[r.sender_id] })));
     };
     loadChat();
     const ch = supabase
@@ -65,7 +70,7 @@ export const LivePage: React.FC = () => {
         scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null,
         started_at: scheduledAt ? null : new Date().toISOString(),
       })
-      .select('*, host:profiles(*)')
+      .select('*')
       .single();
 
     setTitle('');

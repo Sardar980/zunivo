@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
   ArrowLeft,
+  Ban,
   BellOff,
   Check,
   CheckCheck,
@@ -16,6 +17,7 @@ import {
   MessageSquarePlus,
   Mic,
   Paperclip,
+  Phone,
   Pin,
   Reply,
   Search,
@@ -25,10 +27,13 @@ import {
   Star,
   Trash2,
   Users,
+  Video,
   X,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../lib/supabase';
+import { callEdgeFunction, supabase } from '../lib/supabase';
+import { fetchPublicProfilesMap } from '../lib/identity';
 import {
   computeSafetyNumber,
   decryptMessageText,
@@ -37,14 +42,17 @@ import {
   encryptMessageText,
 } from '../lib/e2ee';
 import { EmptyState, LoadingBlock, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
-import type { Conversation, Message, Profile } from '../types/database';
+import type { Conversation, FriendDirectoryUser, Message, PublicProfile } from '../types/database';
 
 type FilterTab = 'all' | 'groups' | 'requests' | 'archived' | 'starred';
 
 export const ChatsPage: React.FC = () => {
   const { user, profile, e2eeKeys, deviceId } = useAuth();
+  const navigate = useNavigate();
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [activeConvId, setActiveConvId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('c') : null,
+  );
   const [messages, setMessages] = useState<Message[]>([]);
   const [decryptedMap, setDecryptedMap] = useState<Record<string, string>>({});
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
@@ -66,8 +74,8 @@ export const ChatsPage: React.FC = () => {
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newChatMode, setNewChatMode] = useState<'direct' | 'group'>('direct');
   const [userSearch, setUserSearch] = useState('');
-  const [foundUsers, setFoundUsers] = useState<Profile[]>([]);
-  const [selectedMembers, setSelectedMembers] = useState<Profile[]>([]);
+  const [foundUsers, setFoundUsers] = useState<FriendDirectoryUser[]>([]);
+  const [selectedMembers, setSelectedMembers] = useState<PublicProfile[]>([]);
   const [groupTitle, setGroupTitle] = useState('');
   const [safetyModalOpen, setSafetyModalOpen] = useState(false);
   const [safetyNumber, setSafetyNumber] = useState<string | null>(null);
@@ -109,8 +117,10 @@ export const ChatsPage: React.FC = () => {
 
     const { data: allParts } = await supabase
       .from('conversation_participants')
-      .select('conversation_id, user_id, role, status, is_muted, is_archived, is_pinned, unread_count, profile:profiles(*)')
+      .select('conversation_id, user_id, role, status, is_muted, is_archived, is_pinned, unread_count')
       .in('conversation_id', convIds);
+
+    const profMap = await fetchPublicProfilesMap((allParts ?? []).map((p) => p.user_id));
 
     const enriched: Conversation[] = (convData ?? []).map((c) => ({
       ...(c as Conversation),
@@ -124,7 +134,7 @@ export const ChatsPage: React.FC = () => {
           is_archived: p.is_archived,
           is_pinned: p.is_pinned,
           unread_count: p.unread_count,
-          profile: Array.isArray(p.profile) ? (p.profile[0] as Profile) : (p.profile as Profile),
+          profile: profMap[p.user_id],
         })),
     }));
 
@@ -172,12 +182,14 @@ export const ChatsPage: React.FC = () => {
     setLoadingMsgs(true);
     const { data } = await supabase
       .from('messages')
-      .select('*, sender:profiles(*), reactions:message_reactions(id,user_id,emoji), receipts:message_receipts(user_id,delivered_at,read_at)')
+      .select('*, reactions:message_reactions(id,user_id,emoji), receipts:message_receipts(user_id,delivered_at,read_at)')
       .eq('conversation_id', activeConv.id)
       .order('created_at', { ascending: true })
       .limit(150);
 
-    const list = (data ?? []) as unknown as Array<Message & { receipts?: Array<{ user_id: string; read_at: string | null }> }>;
+    const rawList = (data ?? []) as unknown as Array<Message & { receipts?: Array<{ user_id: string; read_at: string | null }> }>;
+    const senderMap = await fetchPublicProfilesMap(rawList.map((m) => m.sender_id));
+    const list = rawList.map((m) => ({ ...m, sender: senderMap[m.sender_id] as unknown as Message['sender'] }));
     setMessages(list);
 
     // Clear own unread count and upsert read receipts for incoming messages
@@ -302,6 +314,21 @@ export const ChatsPage: React.FC = () => {
     }
 
     await supabase.from('conversations').update({ last_message_at: new Date().toISOString() }).eq('id', activeConv.id);
+    // Notify conversation peers (creates Realtime in-app notification + dispatches FCM push if configured)
+    const peers = (activeConv.participants ?? []).filter((p) => p.user_id !== user.id && !p.is_muted);
+    for (const peer of peers.slice(0, 10)) {
+      void callEdgeFunction(
+        'fcm-notify',
+        {
+          recipientId: peer.user_id,
+          category: 'message',
+          title: profile?.display_name ?? 'New ZUNIVO Message',
+          body: activeConv.is_e2ee_enabled ? 'New encrypted message' : text.slice(0, 120),
+          deepLink: '/chats',
+        },
+        true,
+      );
+    }
     setComposerText('');
     setReplyTo(null);
     loadMessages();
@@ -416,35 +443,56 @@ export const ChatsPage: React.FC = () => {
 
   const handleSearchUsers = async (q: string) => {
     setUserSearch(q);
-    if (q.trim().length < 2) {
+    if (q.trim().replace(/^@+/, '').length < 2 && !/^ZNV-[A-Z0-9]{6,16}$/i.test(q.trim())) {
       setFoundUsers([]);
       return;
     }
-    const { data } = await supabase
-      .from('profiles')
-      .select('*')
-      .or(`username.ilike.%${q.trim()}%,display_name.ilike.%${q.trim()}%`)
-      .neq('id', user?.id ?? '')
-      .limit(12);
-    setFoundUsers((data ?? []) as Profile[]);
+    const { data } = await supabase.rpc('search_users_directory', {
+      p_query: q.trim(),
+      p_limit: 12,
+    });
+    setFoundUsers((data ?? []) as FriendDirectoryUser[]);
   };
 
   const createConversation = async () => {
     if (!user?.id || selectedMembers.length === 0) return;
     const isGroup = newChatMode === 'group' || selectedMembers.length > 1;
+
+    // For 1:1 Direct Chats: ALWAYS use server-side start_direct_conversation RPC
+    // (enforces blocks, message_privacy, message-request inbox, and DM deduplication)
+    if (!isGroup) {
+      const target = selectedMembers[0];
+      const { data, error } = await supabase.rpc('start_direct_conversation', { p_target_id: target.id });
+      if (error || !data) {
+        setFeedback(error?.message ?? 'Could not start direct conversation.');
+        return;
+      }
+      const res = data as { conversation_id: string; existing?: boolean; target_status?: string };
+      setNewChatOpen(false);
+      setSelectedMembers([]);
+      setUserSearch('');
+      setFoundUsers([]);
+      await loadConversations();
+      setActiveConvId(res.conversation_id);
+      if (res.target_status === 'request') {
+        setFeedback('Direct chat opened — delivered to recipient Message Requests per their privacy settings.');
+      }
+      return;
+    }
+
     const { data: conv, error } = await supabase
       .from('conversations')
       .insert({
-        type: isGroup ? 'group' : 'direct',
-        title: isGroup ? groupTitle.trim() || 'New ZUNIVO Group' : null,
+        type: 'group',
+        title: groupTitle.trim() || 'New ZUNIVO Group',
         created_by: user.id,
-        is_e2ee_enabled: !isGroup,
+        is_e2ee_enabled: false,
       })
       .select('*')
       .single();
 
     if (error || !conv) {
-      setFeedback(error?.message ?? 'Could not create conversation.');
+      setFeedback(error?.message ?? 'Could not create group conversation.');
       return;
     }
 
@@ -452,7 +500,11 @@ export const ChatsPage: React.FC = () => {
       { conversation_id: conv.id, user_id: user.id, role: 'owner', status: 'accepted' },
       ...selectedMembers.map((m) => ({ conversation_id: conv.id, user_id: m.id, role: 'member', status: 'accepted' })),
     ];
-    await supabase.from('conversation_participants').insert(rows);
+    const { error: partErr } = await supabase.from('conversation_participants').insert(rows);
+    if (partErr) {
+      setFeedback(partErr.message);
+      return;
+    }
 
     setNewChatOpen(false);
     setSelectedMembers([]);
@@ -918,6 +970,55 @@ export const ChatsPage: React.FC = () => {
             </button>
           </div>
 
+          {activeConv.type === 'direct' && (() => {
+            const peer = activeConv.participants?.find((p) => p.user_id !== user.id);
+            if (!peer) return null;
+            return (
+              <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>Direct Contact Controls</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="z-btn z-btn-secondary z-btn-sm"
+                    onClick={async () => {
+                      const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'voice_1to1' });
+                      if (error) setFeedback(error.message);
+                      else navigate(`/calls?room=${encodeURIComponent((data as { room_code: string }).room_code)}`);
+                    }}
+                  >
+                    <Phone size={13} /> Voice Call
+                  </button>
+                  <button
+                    type="button"
+                    className="z-btn z-btn-secondary z-btn-sm"
+                    onClick={async () => {
+                      const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'video_1to1' });
+                      if (error) setFeedback(error.message);
+                      else navigate(`/calls?room=${encodeURIComponent((data as { room_code: string }).room_code)}`);
+                    }}
+                  >
+                    <Video size={13} /> Video Call
+                  </button>
+                  <button
+                    type="button"
+                    className="z-btn z-btn-danger z-btn-sm"
+                    onClick={async () => {
+                      const { error } = await supabase.rpc('block_user', { p_target_id: peer.user_id });
+                      if (error) setFeedback(error.message);
+                      else {
+                        setFeedback(`Blocked @${peer.profile?.username ?? 'user'}. Messaging and calling are now disabled.`);
+                        setShowInfo(false);
+                        await loadConversations();
+                      }
+                    }}
+                  >
+                    <Ban size={13} /> Block User
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           <button
             type="button"
             className="z-btn z-btn-danger z-btn-sm"
@@ -952,7 +1053,7 @@ export const ChatsPage: React.FC = () => {
             {newChatMode === 'group' && (
               <input className="z-input" placeholder="Group name" value={groupTitle} onChange={(e) => setGroupTitle(e.target.value)} style={{ marginBottom: 10 }} />
             )}
-            <input className="z-input" placeholder="Search registered ZUNIVO users by @username..." value={userSearch} onChange={(e) => handleSearchUsers(e.target.value)} />
+            <input className="z-input" placeholder="Search by @username, name, or exact ZNV-... ID..." value={userSearch} onChange={(e) => handleSearchUsers(e.target.value)} />
             <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
               {foundUsers.map((u) => {
                 const picked = selectedMembers.some((m) => m.id === u.id);

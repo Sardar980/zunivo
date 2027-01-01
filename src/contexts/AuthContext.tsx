@@ -1,8 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { getOrCreateDeviceIdentity, type DeviceIdentityKeys } from '../lib/e2ee';
-import { getDeviceFingerprint, isNativeAndroid } from '../lib/nativeBridge';
+import { getDeviceFingerprint, isNativeAndroid, listenAndroidDeepLinks, registerAndroidPushToken } from '../lib/nativeBridge';
 import type { Profile } from '../types/database';
 
 interface AuthContextValue {
@@ -31,6 +31,8 @@ const AuthContext = createContext<AuthContextValue>({
   signOutAllDevices: async () => {},
 });
 
+const SESSION_ROW_KEY = 'zunivo.auth.session_row_id';
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -39,6 +41,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [e2eeKeys, setE2eeKeys] = useState<DeviceIdentityKeys | null>(null);
   const [loading, setLoading] = useState(true);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+
+  const sessionRowIdRef = useRef<string | null>(
+    typeof window !== 'undefined' ? sessionStorage.getItem(SESSION_ROW_KEY) : null,
+  );
+  const syncedUidRef = useRef<string | null>(null);
+  const deepLinkListenerBoundRef = useRef(false);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -49,6 +57,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
+  }, []);
+
+  // Register Android custom-scheme deep link listener once (handles OAuth, Email Verification, and Password Reset)
+  useEffect(() => {
+    if (deepLinkListenerBoundRef.current) return;
+    deepLinkListenerBoundRef.current = true;
+    listenAndroidDeepLinks(async (url) => {
+      try {
+        const parsed = new URL(url);
+        const path = `${parsed.host}${parsed.pathname}`.toLowerCase();
+        const code = parsed.searchParams.get('code');
+        const tokenHash = parsed.searchParams.get('token_hash');
+        const type = parsed.searchParams.get('type');
+        const isReset = path.includes('reset-password') || type === 'recovery';
+
+        if (isReset) {
+          const target = `/auth/reset-password${parsed.search}${parsed.hash}`;
+          window.history.replaceState({}, document.title, target);
+          window.location.assign(target);
+          return;
+        }
+        if (code) {
+          await supabase.auth.exchangeCodeForSession(code);
+          return;
+        }
+        if (tokenHash && (type === 'signup' || type === 'email' || type === 'email_change')) {
+          await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
+        }
+      } catch {
+        // ignore malformed deep link
+      }
+    });
   }, []);
 
   const syncDeviceAndKeys = useCallback(async (uid: string) => {
@@ -87,12 +127,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (dev?.id) {
         setDeviceId(dev.id);
-        await supabase.from('user_sessions').insert({
-          user_id: uid,
-          device_id: dev.id,
-          user_agent: (navigator.userAgent || '').slice(0, 240),
-          is_current: true,
-          last_seen_at: new Date().toISOString(),
+        const nowIso = new Date().toISOString();
+
+        // Deduplicate user_sessions per browser tab/login instead of inserting a new row on every token refresh
+        if (sessionRowIdRef.current && syncedUidRef.current === uid) {
+          await supabase
+            .from('user_sessions')
+            .update({ is_current: true, last_seen_at: nowIso, revoked_at: null })
+            .eq('id', sessionRowIdRef.current)
+            .eq('user_id', uid);
+        } else {
+          const { data: existingSession } = await supabase
+            .from('user_sessions')
+            .select('id')
+            .eq('user_id', uid)
+            .eq('device_id', dev.id)
+            .is('revoked_at', null)
+            .order('last_seen_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (existingSession?.id) {
+            sessionRowIdRef.current = existingSession.id;
+            sessionStorage.setItem(SESSION_ROW_KEY, existingSession.id);
+            await supabase
+              .from('user_sessions')
+              .update({
+                user_agent: (navigator.userAgent || '').slice(0, 240),
+                is_current: true,
+                last_seen_at: nowIso,
+              })
+              .eq('id', existingSession.id)
+              .eq('user_id', uid);
+          } else {
+            const { data: createdSession } = await supabase
+              .from('user_sessions')
+              .insert({
+                user_id: uid,
+                device_id: dev.id,
+                user_agent: (navigator.userAgent || '').slice(0, 240),
+                is_current: true,
+                last_seen_at: nowIso,
+              })
+              .select('id')
+              .maybeSingle();
+            if (createdSession?.id) {
+              sessionRowIdRef.current = createdSession.id;
+              sessionStorage.setItem(SESSION_ROW_KEY, createdSession.id);
+            }
+          }
+          syncedUidRef.current = uid;
+        }
+
+        await registerAndroidPushToken(async (fcmToken) => {
+          await supabase.from('user_devices').update({ fcm_token: fcmToken }).eq('id', dev.id).eq('user_id', uid);
         });
       }
     } catch {
@@ -117,62 +205,117 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     let active = true;
-    supabase.auth.getSession().then(async ({ data }) => {
+
+    supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
       setSession(data.session);
       setUser(data.session?.user ?? null);
-      if (data.session?.user) {
-        await Promise.all([
-          fetchProfile(data.session.user.id),
-          syncDeviceAndKeys(data.session.user.id),
-        ]);
-      }
-      if (active) setLoading(false);
+      setLoading(false);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
-      if (nextSession?.user) {
-        await Promise.all([
-          fetchProfile(nextSession.user.id),
-          syncDeviceAndKeys(nextSession.user.id),
-        ]);
-      } else {
-        setProfile(null);
-        setDeviceId(null);
-        setE2eeKeys(null);
+      setLoading(false);
+
+      if (event === 'PASSWORD_RECOVERY' && typeof window !== 'undefined' && window.location.pathname !== '/auth/reset-password') {
+        window.history.replaceState({}, document.title, '/auth/reset-password');
+        window.location.assign('/auth/reset-password');
       }
-      if (active) setLoading(false);
     });
 
     return () => {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, [fetchProfile, syncDeviceAndKeys]);
+  }, []);
+
+  // Run profile fetch and device/session sync outside onAuthStateChange to avoid Supabase-js v2 auth lock deadlocks
+  useEffect(() => {
+    const uid = user?.id;
+    if (!uid) {
+      setProfile(null);
+      setDeviceId(null);
+      setE2eeKeys(null);
+      syncedUidRef.current = null;
+      sessionRowIdRef.current = null;
+      try {
+        sessionStorage.removeItem(SESSION_ROW_KEY);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      if (cancelled) return;
+      await Promise.all([fetchProfile(uid), syncDeviceAndKeys(uid)]);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, fetchProfile, syncDeviceAndKeys]);
 
   const signOutCurrent = async () => {
+    const nowIso = new Date().toISOString();
     if (user?.id) {
+      if (sessionRowIdRef.current) {
+        await supabase
+          .from('user_sessions')
+          .update({ is_current: false, revoked_at: nowIso })
+          .eq('id', sessionRowIdRef.current)
+          .eq('user_id', user.id);
+      } else if (deviceId) {
+        await supabase
+          .from('user_sessions')
+          .update({ is_current: false, revoked_at: nowIso })
+          .eq('device_id', deviceId)
+          .eq('user_id', user.id)
+          .is('revoked_at', null);
+      }
       await supabase
         .from('profiles')
-        .update({ is_online: false, last_seen_at: new Date().toISOString() })
+        .update({ is_online: false, last_seen_at: nowIso })
         .eq('id', user.id);
+    }
+    sessionRowIdRef.current = null;
+    syncedUidRef.current = null;
+    try {
+      sessionStorage.removeItem(SESSION_ROW_KEY);
+    } catch {
+      // ignore
     }
     await supabase.auth.signOut({ scope: 'local' });
   };
 
   const signOutAllDevices = async () => {
+    const nowIso = new Date().toISOString();
     if (user?.id) {
-      await supabase
-        .from('user_devices')
-        .update({ revoked_at: new Date().toISOString() })
-        .eq('user_id', user.id);
-      await supabase
-        .from('profiles')
-        .update({ is_online: false, last_seen_at: new Date().toISOString() })
-        .eq('id', user.id);
+      await Promise.all([
+        supabase
+          .from('user_sessions')
+          .update({ is_current: false, revoked_at: nowIso })
+          .eq('user_id', user.id)
+          .is('revoked_at', null),
+        supabase
+          .from('user_devices')
+          .update({ revoked_at: nowIso })
+          .eq('user_id', user.id),
+        supabase
+          .from('profiles')
+          .update({ is_online: false, last_seen_at: nowIso })
+          .eq('id', user.id),
+      ]);
+    }
+    sessionRowIdRef.current = null;
+    syncedUidRef.current = null;
+    try {
+      sessionStorage.removeItem(SESSION_ROW_KEY);
+    } catch {
+      // ignore
     }
     await supabase.auth.signOut({ scope: 'global' });
   };

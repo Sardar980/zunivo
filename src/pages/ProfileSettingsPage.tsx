@@ -1,19 +1,28 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
+  ExternalLink,
   Laptop,
   Lock,
   LogOut,
   Shield,
   Trash2,
+  Upload,
   User,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme, type ThemeMode } from '../contexts/ThemeContext';
 import { callEdgeFunction, supabase } from '../lib/supabase';
+import { getAuthRedirectUrl, validatePassword } from '../lib/authValidation';
+import { getUsernameCooldownInfo, validateHandleStrict } from '../lib/identity';
 import { BrandFooter, BrandMark } from '../components/BrandMark';
+import { PhoneVerificationCard } from '../components/PhoneVerificationCard';
 import { EmptyState, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
 import type { NotificationItem } from '../types/database';
 
@@ -22,6 +31,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
 }) => {
   const { user, profile, refreshProfile, signOutCurrent, signOutAllDevices } = useAuth();
   const { mode, setMode } = useTheme();
+  const navigate = useNavigate();
   const [tab, setTab] = useState<'profile' | 'settings' | 'notifications' | 'legal'>(initialTab);
 
   const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
@@ -31,13 +41,27 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
   const [messagePrivacy, setMessagePrivacy] = useState(profile?.message_privacy ?? 'everyone');
   const [callPrivacy, setCallPrivacy] = useState(profile?.call_privacy ?? 'everyone');
 
+  // Avatar upload & username change (14-day cooldown)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [desiredUsername, setDesiredUsername] = useState(profile?.username ?? '');
+  const [usernameStatus, setUsernameStatus] = useState<{ state: 'idle' | 'checking' | 'ok' | 'err'; text: string }>({
+    state: 'idle',
+    text: '',
+  });
+  const [claimingUsername, setClaimingUsername] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+
   const [devices, setDevices] = useState<Array<{ id: string; device_name: string; platform: string; e2ee_key_fingerprint: string | null; last_active_at: string }>>([]);
+  const [activeSessions, setActiveSessions] = useState<Array<{ id: string; user_agent: string | null; is_current: boolean; last_seen_at: string }>>([]);
   const [identities, setIdentities] = useState<Array<{ id: string; provider: string; identity_data?: Record<string, unknown> }>>([]);
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [quietHours, setQuietHours] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState('');
+
+  const usernameCooldown = getUsernameCooldownInfo(profile?.username_confirmed, profile?.username_updated_at);
 
   useEffect(() => {
     setTab(initialTab);
@@ -51,18 +75,21 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
       setReadReceipts(profile.read_receipts_enabled);
       setMessagePrivacy(profile.message_privacy);
       setCallPrivacy(profile.call_privacy);
+      setDesiredUsername(profile.username);
     }
   }, [profile]);
 
   const loadAccountMeta = useCallback(async () => {
     if (!user?.id) return;
-    const [{ data: devData }, { data: notifData }, { data: prefData }, idRes] = await Promise.all([
+    const [{ data: devData }, { data: sessData }, { data: notifData }, { data: prefData }, idRes] = await Promise.all([
       supabase.from('user_devices').select('id,device_name,platform,e2ee_key_fingerprint,last_active_at').eq('user_id', user.id).is('revoked_at', null),
+      supabase.from('user_sessions').select('id,user_agent,is_current,last_seen_at').eq('user_id', user.id).is('revoked_at', null).order('last_seen_at', { ascending: false }).limit(20),
       supabase.from('notifications').select('*').eq('recipient_id', user.id).order('created_at', { ascending: false }).limit(40),
       supabase.from('notification_preferences').select('quiet_hours_enabled').eq('user_id', user.id).maybeSingle(),
       supabase.auth.getUserIdentities(),
     ]);
     setDevices((devData ?? []) as Array<{ id: string; device_name: string; platform: string; e2ee_key_fingerprint: string | null; last_active_at: string }>);
+    setActiveSessions((sessData ?? []) as Array<{ id: string; user_agent: string | null; is_current: boolean; last_seen_at: string }>);
     setNotifications((notifData ?? []) as NotificationItem[]);
     if (prefData) setQuietHours(Boolean(prefData.quiet_hours_enabled));
     setIdentities((idRes.data?.identities ?? []) as Array<{ id: string; provider: string; identity_data?: Record<string, unknown> }>);
@@ -72,15 +99,116 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
     loadAccountMeta();
   }, [loadAccountMeta]);
 
+  // Real-time notifications feed refresh
+  useEffect(() => {
+    if (!user?.id || tab !== 'notifications') return;
+    const ch = supabase
+      .channel(`notifs-page:${user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${user.id}` }, loadAccountMeta)
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [user?.id, tab, loadAccountMeta]);
+
+  // Debounced live check when user edits desiredUsername
+  useEffect(() => {
+    if (!profile) return;
+    const clean = desiredUsername.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean || clean === profile.username.toLowerCase()) {
+      setUsernameStatus({ state: 'idle', text: '' });
+      return;
+    }
+    const local = validateHandleStrict(clean);
+    if (!local.valid) {
+      setUsernameStatus({ state: 'err', text: local.error ?? 'Invalid username.' });
+      return;
+    }
+    let cancelled = false;
+    setUsernameStatus({ state: 'checking', text: `Checking @${local.normalized}...` });
+    const t = setTimeout(async () => {
+      const { data } = await supabase.rpc('check_username_availability', { p_username: local.normalized });
+      if (cancelled) return;
+      const res = data as { available?: boolean; reason?: string | null } | null;
+      if (res?.available) setUsernameStatus({ state: 'ok', text: `@${local.normalized} is available!` });
+      else setUsernameStatus({ state: 'err', text: res?.reason || `@${local.normalized} is unavailable.` });
+    }, 320);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [desiredUsername, profile]);
+
+  const handleAvatarUpload = async (file: File | null) => {
+    if (!file || !user?.id) return;
+    if (!file.type.startsWith('image/')) {
+      setStatusMsg('Avatar must be an image file (PNG, JPG, WebP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setStatusMsg('Avatar file must be 5 MB or smaller.');
+      return;
+    }
+    setUploadingAvatar(true);
+    const ext = (file.name.split('.').pop() || 'png').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'png';
+    const path = `${user.id}/avatar_${Date.now()}.${ext}`;
+    const { error: upErr } = await supabase.storage.from('avatars').upload(path, file, { upsert: true });
+    if (upErr) {
+      setUploadingAvatar(false);
+      setStatusMsg(`Avatar upload failed: ${upErr.message}`);
+      return;
+    }
+    const { data: pub } = supabase.storage.from('avatars').getPublicUrl(path);
+    if (pub?.publicUrl) {
+      const { error: updErr } = await supabase.from('profiles').update({ avatar_url: pub.publicUrl }).eq('id', user.id);
+      if (updErr) {
+        setStatusMsg(`Avatar save error: ${updErr.message}`);
+      } else {
+        await refreshProfile();
+        setStatusMsg('Profile avatar updated.');
+      }
+    }
+    setUploadingAvatar(false);
+  };
+
+  const handleClaimNewUsername = async () => {
+    if (!profile) return;
+    const local = validateHandleStrict(desiredUsername);
+    if (!local.valid) {
+      setStatusMsg(local.error ?? 'Choose a valid username.');
+      return;
+    }
+    setClaimingUsername(true);
+    const { error } = await supabase.rpc('claim_username', {
+      p_username: local.normalized,
+      p_display_name: displayName.trim() || profile.display_name,
+      p_bio: bio.trim(),
+    });
+    setClaimingUsername(false);
+    if (error) {
+      setStatusMsg(error.message);
+      return;
+    }
+    await refreshProfile();
+    setUsernameStatus({ state: 'idle', text: '' });
+    setStatusMsg(`Username updated to @${local.normalized}. Next change available in 14 days.`);
+  };
+
   const handleUpdatePassword = async () => {
-    if (newPassword.length < 8) {
-      setStatusMsg('New password must be at least 8 characters.');
+    const check = validatePassword(newPassword);
+    if (!check.valid) {
+      setStatusMsg(check.error ?? 'Choose a stronger password.');
+      return;
+    }
+    if (confirmNewPassword && newPassword !== confirmNewPassword) {
+      setStatusMsg('New password and confirmation do not match.');
       return;
     }
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) setStatusMsg(`Password update failed: ${error.message}`);
     else {
       setNewPassword('');
+      setConfirmNewPassword('');
       setStatusMsg('Password updated successfully.');
     }
   };
@@ -143,12 +271,50 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
   };
 
   const handleLinkGoogle = async () => {
-    const { error } = await supabase.auth.linkIdentity({ provider: 'google' });
+    const { error } = await supabase.auth.linkIdentity({
+      provider: 'google',
+      options: { redirectTo: getAuthRedirectUrl('/auth/callback') },
+    });
     setStatusMsg(
       error
-        ? `Google identity linking requires Google OAuth enabled in Supabase Auth (${error.message}).`
+        ? `Google identity linking error: ${error.message}`
         : 'Redirecting to Google account linking...',
     );
+  };
+
+  const handleUnlinkGoogle = async () => {
+    if (identities.length < 2) {
+      setStatusMsg('Cannot unlink your only sign-in method. Add email/password first.');
+      return;
+    }
+    const { data } = await supabase.auth.getUserIdentities();
+    const googleId = data?.identities?.find((i) => i.provider === 'google');
+    if (!googleId) {
+      setStatusMsg('No linked Google identity found on this account.');
+      return;
+    }
+    const { error } = await supabase.auth.unlinkIdentity(googleId);
+    if (error) setStatusMsg(`Unlink failed: ${error.message}`);
+    else {
+      setStatusMsg('Google account unlinked cleanly.');
+      loadAccountMeta();
+    }
+  };
+
+  const extractRequestId = (deepLink: string | null): string | null => {
+    if (!deepLink) return null;
+    try {
+      const url = new URL(deepLink, 'https://zunivo-lake.vercel.app');
+      return url.searchParams.get('request');
+    } catch {
+      return null;
+    }
+  };
+
+  const markAllNotificationsRead = async () => {
+    if (!user?.id) return;
+    await supabase.from('notifications').update({ is_read: true }).eq('recipient_id', user.id).eq('is_read', false);
+    loadAccountMeta();
   };
 
   if (!user && tab !== 'legal') {
@@ -191,49 +357,123 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
       )}
 
       {tab === 'profile' && profile && (
-        <form onSubmit={handleSaveProfile} className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-            <UserAvatar name={profile.display_name} src={profile.avatar_url} size={64} online />
-            <div style={{ minWidth: 0 }}>
-              <h2 className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>{profile.display_name}</h2>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <form onSubmit={handleSaveProfile} className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                <UserAvatar name={profile.display_name} src={profile.avatar_url} size={68} online />
+                <label className="z-btn z-btn-secondary z-btn-sm" style={{ cursor: 'pointer', fontSize: 11 }}>
+                  <Upload size={12} /> {uploadingAvatar ? 'Uploading...' : 'Avatar'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    disabled={uploadingAvatar}
+                    onChange={(e) => handleAvatarUpload(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <h2 className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>{profile.display_name}</h2>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                  @{profile.username} • Permanent ID: <span className="font-mono">{profile.zunivo_uid}</span>
+                  {profile.email ? <> • {profile.email}</> : null}
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+                  <span className={`z-pill ${profile.email_verified ? 'success' : 'warning'}`}>
+                    Email: {profile.email_verified ? 'Verified' : 'Unverified'}
+                  </span>
+                  <span className={`z-pill ${profile.phone_verified ? 'success' : 'warning'}`}>
+                    Phone SMS: {profile.phone_verified ? 'Verified' : 'Not Verified'}
+                  </span>
+                  {profile.country_code && <span className="z-pill info">Region: {profile.country_code}</span>}
+                  <button
+                    type="button"
+                    className="z-btn z-btn-ghost z-btn-sm"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(profile.zunivo_uid);
+                      setCopiedId(true);
+                      setTimeout(() => setCopiedId(false), 1600);
+                    }}
+                  >
+                    <Copy size={12} /> {copiedId ? 'Copied ID' : 'Copy ZUNIVO ID'}
+                  </button>
+                  <Link to={`/u/${encodeURIComponent(profile.username)}`} className="z-btn z-btn-ghost z-btn-sm">
+                    <ExternalLink size={12} /> View Public Profile
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            <div className="z-grid-2">
+              <div>
+                <label className="z-label">Display Name</label>
+                <input className="z-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+              </div>
+              <div>
+                <label className="z-label">Theme Preference</label>
+                <select className="z-select" value={mode} onChange={(e) => setMode(e.target.value as ThemeMode)}>
+                  <option value="dark">Obsidian Dark</option>
+                  <option value="light">Pearl Alabaster Light</option>
+                  <option value="system">Match Device System</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="z-label">Bio</label>
+              <textarea className="z-textarea" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} />
+            </div>
+
+            <button type="submit" className="z-btn z-btn-primary" style={{ alignSelf: 'flex-start' }}>
+              Save Profile Changes
+            </button>
+          </form>
+
+          {/* Username Management with 14-day cooldown */}
+          <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700 }}>
+              @username &amp; Permanent ZUNIVO ID
+            </h3>
+            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+              Your permanent ZUNIVO ID (<span className="font-mono">{profile.zunivo_uid}</span>) never changes. You can update your <span className="font-mono">@username</span> once every 14 days.
+            </p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="z-input font-mono"
+                style={{ maxWidth: 260 }}
+                value={desiredUsername}
+                disabled={usernameCooldown.locked || claimingUsername}
+                onChange={(e) => setDesiredUsername(e.target.value.replace(/^@+/, ''))}
+                placeholder="new_username"
+              />
+              <button
+                type="button"
+                className="z-btn z-btn-secondary z-btn-sm"
+                disabled={
+                  usernameCooldown.locked ||
+                  claimingUsername ||
+                  desiredUsername.trim().toLowerCase() === profile.username.toLowerCase() ||
+                  usernameStatus.state === 'err' ||
+                  usernameStatus.state === 'checking'
+                }
+                onClick={handleClaimNewUsername}
+              >
+                {claimingUsername ? 'Updating...' : 'Update @username'}
+              </button>
+            </div>
+            {usernameCooldown.locked && (
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                @{profile.username} • ID: <span className="font-mono">{profile.zunivo_uid}</span>
+                14-day username change cooldown active ({usernameCooldown.daysRemaining} day{usernameCooldown.daysRemaining === 1 ? '' : 's'} remaining; eligible on {usernameCooldown.nextEligibleDate}).
               </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-                <span className={`z-pill ${profile.email_verified ? 'success' : 'warning'}`}>
-                  Email: {profile.email_verified ? 'Verified' : 'Unverified'}
-                </span>
-                <span className={`z-pill ${profile.phone_verified ? 'success' : 'warning'}`}>
-                  Phone SMS: {profile.phone_verified ? 'Verified' : 'Not Verified'}
-                </span>
+            )}
+            {usernameStatus.state !== 'idle' && !usernameCooldown.locked && (
+              <div style={{ fontSize: 'var(--text-xs)', color: usernameStatus.state === 'ok' ? 'var(--status-success)' : usernameStatus.state === 'err' ? 'var(--status-danger)' : 'var(--text-muted)' }}>
+                {usernameStatus.text}
               </div>
-            </div>
+            )}
           </div>
-
-          <div className="z-grid-2">
-            <div>
-              <label className="z-label">Display Name</label>
-              <input className="z-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-            </div>
-            <div>
-              <label className="z-label">Theme Preference</label>
-              <select className="z-select" value={mode} onChange={(e) => setMode(e.target.value as ThemeMode)}>
-                <option value="dark">Obsidian Dark</option>
-                <option value="light">Pearl Alabaster Light</option>
-                <option value="system">Match Device System</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="z-label">Bio</label>
-            <textarea className="z-textarea" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} />
-          </div>
-
-          <button type="submit" className="z-btn z-btn-primary" style={{ alignSelf: 'flex-start' }}>
-            Save Profile Changes
-          </button>
-        </form>
+        </div>
       )}
 
       {tab === 'settings' && profile && (
@@ -242,7 +482,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
             <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700 }}>Privacy Center</h3>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm)' }}>
               <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} />
-              Private Profile (approve followers manually)
+              Private Profile (non-friend messages go to Requests; search requires exact @username or ZUNIVO ID)
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm)' }}>
               <input type="checkbox" checked={readReceipts} onChange={(e) => setReadReceipts(e.target.checked)} />
@@ -253,25 +493,38 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
                 <label className="z-label">Who can message me</label>
                 <select className="z-select" value={messagePrivacy} onChange={(e) => setMessagePrivacy(e.target.value as typeof messagePrivacy)}>
                   <option value="everyone">Everyone</option>
-                  <option value="followers">Followers</option>
-                  <option value="contacts">Contacts</option>
+                  <option value="followers">Followers &amp; Friends</option>
+                  <option value="contacts">Friends Only (Contacts)</option>
                 </select>
               </div>
               <div>
-                <label className="z-label">Who can call me</label>
+                <label className="z-label">Who can call me (1:1 Voice &amp; Video)</label>
                 <select className="z-select" value={callPrivacy} onChange={(e) => setCallPrivacy(e.target.value as typeof callPrivacy)}>
                   <option value="everyone">Everyone</option>
-                  <option value="contacts">Contacts</option>
+                  <option value="contacts">Friends Only (Contacts)</option>
                   <option value="nobody">Nobody</option>
                 </select>
               </div>
             </div>
-            <button type="submit" className="z-btn z-btn-primary z-btn-sm" style={{ alignSelf: 'flex-start' }}>Save Privacy Controls</button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="submit" className="z-btn z-btn-primary z-btn-sm">Save Privacy Controls</button>
+              <Link to="/friends?tab=blocked" className="z-btn z-btn-secondary z-btn-sm">Manage Blocked Users</Link>
+            </div>
           </form>
+
+          <PhoneVerificationCard
+            currentPhone={profile.phone_e164}
+            phoneVerified={profile.phone_verified}
+            defaultCountryCode={profile.country_code}
+            onPhoneVerified={async () => {
+              await refreshProfile();
+              await loadAccountMeta();
+            }}
+          />
 
           <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Laptop size={16} /> Trusted Devices, Linked Accounts &amp; Active Sessions
+              <Laptop size={16} /> Trusted Devices, Linked Accounts &amp; Active Sessions ({activeSessions.length})
             </h3>
             {identities.length > 0 && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -295,15 +548,26 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
               <input
                 type="password"
                 className="z-input"
-                style={{ maxWidth: 260 }}
-                placeholder="New password (min 8 chars)"
+                style={{ maxWidth: 220 }}
+                placeholder="New password (8+ chars)"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <input
+                type="password"
+                className="z-input"
+                style={{ maxWidth: 220 }}
+                placeholder="Confirm new password"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
               />
               <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={handleUpdatePassword}>Update Password</button>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={handleLinkGoogle}>Link Google Account</button>
+              {identities.some((i) => i.provider === 'google') && (
+                <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={handleUnlinkGoogle}>Unlink Google</button>
+              )}
               <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={signOutCurrent}><LogOut size={14} /> Log Out This Device</button>
               <button type="button" className="z-btn z-btn-danger z-btn-sm" onClick={signOutAllDevices}>Log Out All Devices</button>
             </div>
@@ -334,28 +598,94 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
         <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700 }}>Notification Center &amp; Preferences</h3>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-xs)' }}>
-              <input
-                type="checkbox"
-                checked={quietHours}
-                onChange={async (e) => {
-                  const val = e.target.checked;
-                  setQuietHours(val);
-                  await supabase.from('notification_preferences').upsert({ user_id: user.id, quiet_hours_enabled: val });
-                }}
-              />
-              Quiet Hours (22:00 – 07:00)
-            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-xs)' }}>
+                <input
+                  type="checkbox"
+                  checked={quietHours}
+                  onChange={async (e) => {
+                    const val = e.target.checked;
+                    setQuietHours(val);
+                    await supabase.from('notification_preferences').upsert({ user_id: user.id, quiet_hours_enabled: val });
+                  }}
+                />
+                Quiet Hours (22:00 – 07:00)
+              </label>
+              {notifications.some((n) => !n.is_read) && (
+                <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={markAllNotificationsRead}>
+                  Mark All Read
+                </button>
+              )}
+            </div>
           </div>
           {notifications.length === 0 ? (
-            <EmptyState icon={<Bell size={26} />} title="No notifications yet" description="Real-time message, call, follower, comment, story, live, and community notifications appear here." />
+            <EmptyState icon={<Bell size={26} />} title="No notifications yet" description="Real-time friend request, message, call, follower, comment, story, live, and community notifications appear here." />
           ) : (
-            notifications.map((n) => (
-              <div key={n.id} className="z-card-elevated" style={{ fontSize: 'var(--text-xs)' }}>
-                <strong>{n.title}</strong>
-                <div style={{ color: 'var(--text-secondary)' }}>{n.body}</div>
-              </div>
-            ))
+            notifications.map((n) => {
+              const reqId = n.category === 'friend_request' ? extractRequestId(n.deep_link) : null;
+              return (
+                <div
+                  key={n.id}
+                  className="z-card-elevated"
+                  style={{
+                    fontSize: 'var(--text-xs)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    borderLeft: n.is_read ? undefined : '3px solid var(--brand-cobalt-bright)',
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 180 }}>
+                    <strong>{n.title}</strong> {!n.is_read && <span className="z-pill info" style={{ marginLeft: 6, fontSize: 10 }}>New</span>}
+                    <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{n.body}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {reqId && !n.is_read && (
+                      <>
+                        <button
+                          type="button"
+                          className="z-btn z-btn-primary z-btn-sm"
+                          onClick={async () => {
+                            const { error } = await supabase.rpc('accept_friend_request', { p_request_id: reqId });
+                            setStatusMsg(error ? error.message : 'Friend request accepted!');
+                            loadAccountMeta();
+                          }}
+                        >
+                          <Check size={13} /> Accept
+                        </button>
+                        <button
+                          type="button"
+                          className="z-btn z-btn-secondary z-btn-sm"
+                          onClick={async () => {
+                            const { error } = await supabase.rpc('reject_friend_request', { p_request_id: reqId });
+                            setStatusMsg(error ? error.message : 'Friend request declined.');
+                            loadAccountMeta();
+                          }}
+                        >
+                          <X size={13} /> Reject
+                        </button>
+                      </>
+                    )}
+                    {n.deep_link && (
+                      <button
+                        type="button"
+                        className="z-btn z-btn-ghost z-btn-sm"
+                        onClick={async () => {
+                          if (!n.is_read) {
+                            await supabase.from('notifications').update({ is_read: true }).eq('id', n.id);
+                          }
+                          navigate(n.deep_link!);
+                        }}
+                      >
+                        Open
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
       )}
@@ -365,7 +695,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
           <BrandMark variant="vertical" size={64} showTagline />
           <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong>Brand &amp; Creator Information</strong>
-            <div>Product: ZUNIVO — Global Social Communication Super App (Version 1.1.0)</div>
+            <div>Product: ZUNIVO — Global Social Communication Super App (Version 1.2.0)</div>
             <div>Tagline: One World. Every Connection.</div>
             <div>Creator &amp; Owner: DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS</div>
             <div>Android Package ID: <span className="font-mono">com.mobeendigitalsolutions.zunivo</span></div>
@@ -373,7 +703,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <h4 style={{ color: 'var(--text-primary)', fontWeight: 700 }}>Privacy Policy Summary</h4>
             <p>
-              ZUNIVO collects only data required to operate your account, encrypted messaging, social posts, and user-authorized integrations. Direct message E2EE private keys remain exclusively on your device. You may export your complete account data or permanently delete your account at any time in Settings.
+              ZUNIVO collects only data required to operate your account, encrypted messaging, social posts, and user-authorized integrations. Direct message E2EE private keys remain exclusively on your device. Private email, phone, and date-of-birth fields are never exposed in public profiles or search. You may export your complete account data or permanently delete your account at any time in Settings.
             </p>
             <h4 style={{ color: 'var(--text-primary)', fontWeight: 700 }}>Terms of Service Summary</h4>
             <p>

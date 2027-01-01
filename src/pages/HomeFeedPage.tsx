@@ -17,10 +17,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { fetchPublicProfilesMap } from '../lib/identity';
 import { shareViaNativeSheet } from '../lib/nativeBridge';
 import { BrandFooter } from '../components/BrandMark';
 import { EmptyState, ErrorBanner, LoadingBlock, UserAvatar } from '../components/StatusViews';
-import type { Post, Profile, Story } from '../types/database';
+import type { Post, PublicProfile, Story } from '../types/database';
 
 export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode = false }) => {
   const { user, profile } = useAuth();
@@ -28,7 +29,7 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
 
   const [posts, setPosts] = useState<Post[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
-  const [suggestedProfiles, setSuggestedProfiles] = useState<Profile[]>([]);
+  const [suggestedProfiles, setSuggestedProfiles] = useState<PublicProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchTag, setSearchTag] = useState('');
@@ -41,7 +42,7 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
 
   // Comments drawer per post
   const [openCommentsPostId, setOpenCommentsPostId] = useState<string | null>(null);
-  const [comments, setComments] = useState<Array<{ id: string; content: string; created_at: string; author?: Profile }>>([]);
+  const [comments, setComments] = useState<Array<{ id: string; content: string; created_at: string; author?: PublicProfile }>>([]);
   const [commentText, setCommentText] = useState('');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -50,7 +51,7 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
     setError(null);
     let query = supabase
       .from('posts')
-      .select('*, author:profiles(*)')
+      .select('*')
       .eq('is_archived', false)
       .order('created_at', { ascending: false })
       .limit(40);
@@ -63,18 +64,31 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
     const [{ data: postData, error: postErr }, { data: storyData }, { data: profData }] = await Promise.all([
       query,
       user
-        ? supabase.from('stories').select('*, author:profiles(*)').gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(15)
+        ? supabase.from('stories').select('*').gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(15)
         : Promise.resolve({ data: [] }),
-      supabase.from('profiles').select('*').eq('is_private', false).eq('is_suspended', false).order('created_at', { ascending: false }).limit(6),
+      supabase
+        .from('public_profiles')
+        .select('id,zunivo_uid,username,display_name,bio,avatar_url,cover_url,is_verified,is_private,is_online,last_seen_at,created_at')
+        .eq('is_private', false)
+        .eq('is_suspended', false)
+        .order('created_at', { ascending: false })
+        .limit(6),
+    ]);
+
+    const rawPosts = (postData ?? []) as unknown as Post[];
+    const rawStories = (storyData ?? []) as unknown as Story[];
+    const profMap = await fetchPublicProfilesMap([
+      ...rawPosts.map((p) => p.author_id),
+      ...rawStories.map((s) => s.author_id),
     ]);
 
     if (postErr) {
       setError(postErr.message);
     } else {
-      setPosts((postData ?? []) as unknown as Post[]);
+      setPosts(rawPosts.map((p) => ({ ...p, author: profMap[p.author_id] as unknown as Post['author'] })));
     }
-    setStories((storyData ?? []) as unknown as Story[]);
-    setSuggestedProfiles(((profData ?? []) as Profile[]).filter((p) => p.id !== user?.id));
+    setStories(rawStories.map((s) => ({ ...s, author: profMap[s.author_id] as unknown as Story['author'] })));
+    setSuggestedProfiles(((profData ?? []) as PublicProfile[]).filter((p) => p.id !== user?.id));
     setLoading(false);
   }, [searchTag, user]);
 
@@ -161,10 +175,12 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
     setOpenCommentsPostId(postId);
     const { data } = await supabase
       .from('post_comments')
-      .select('id, content, created_at, author:profiles(*)')
+      .select('id, author_id, content, created_at')
       .eq('post_id', postId)
       .order('created_at', { ascending: true });
-    setComments((data ?? []) as unknown as Array<{ id: string; content: string; created_at: string; author?: Profile }>);
+    const rows = (data ?? []) as Array<{ id: string; author_id: string; content: string; created_at: string }>;
+    const profMap = await fetchPublicProfilesMap(rows.map((r) => r.author_id));
+    setComments(rows.map((r) => ({ id: r.id, content: r.content, created_at: r.created_at, author: profMap[r.author_id] })));
   };
 
   const submitComment = async (post: Post) => {
@@ -507,13 +523,13 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
           ) : (
             suggestedProfiles.map((p) => (
               <div key={p.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <Link to={`/u/${encodeURIComponent(p.username)}`} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, textDecoration: 'none', color: 'inherit' }}>
                   <UserAvatar name={p.display_name} src={p.avatar_url} size={34} online={p.is_online} />
                   <div style={{ minWidth: 0 }}>
                     <div className="truncate" style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>{p.display_name}</div>
                     <div className="truncate" style={{ fontSize: 11, color: 'var(--text-muted)' }}>@{p.username}</div>
                   </div>
-                </div>
+                </Link>
                 <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => handleFollow(p.id)}>
                   <UserPlus size={13} /> Follow
                 </button>

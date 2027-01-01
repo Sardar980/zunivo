@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CircleDot, Eye, Heart, Image, Plus, Shield, Sparkles, Type } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { fetchPublicProfilesMap } from '../lib/identity';
 import { EmptyState, LoadingBlock, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
 import type { Story } from '../types/database';
 
@@ -34,10 +35,12 @@ export const StoriesPage: React.FC = () => {
     setLoading(true);
     const { data } = await supabase
       .from('stories')
-      .select('*, author:profiles(*)')
+      .select('*')
       .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: false });
-    setStories((data ?? []) as unknown as Story[]);
+    const list = (data ?? []) as unknown as Story[];
+    const profMap = await fetchPublicProfilesMap(list.map((s) => s.author_id));
+    setStories(list.map((s) => ({ ...s, author: profMap[s.author_id] as unknown as Story['author'] })));
     setLoading(false);
   }, [user?.id]);
 

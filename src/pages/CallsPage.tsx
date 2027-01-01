@@ -23,7 +23,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { callEdgeFunction, supabase } from '../lib/supabase';
 import { startAndroidCallService, stopAndroidCallService } from '../lib/nativeBridge';
 import { EmptyState, LoadingBlock, PermissionDeniedState } from '../components/StatusViews';
-import type { CallRecord } from '../types/database';
+import type { CallRecord, FriendsHubData, PublicProfile } from '../types/database';
 
 const FREE_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -34,6 +34,7 @@ const FREE_STUN_SERVERS: RTCIceServer[] = [
 export const CallsPage: React.FC = () => {
   const { user, profile } = useAuth();
   const [calls, setCalls] = useState<CallRecord[]>([]);
+  const [friends, setFriends] = useState<PublicProfile[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [callTitle, setCallTitle] = useState('');
@@ -64,9 +65,22 @@ export const CallsPage: React.FC = () => {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const signalChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const roomRef = useRef<Room | null>(null);
+
+  useEffect(() => {
+    if (previewActive && localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = localStreamRef.current;
+    }
+  }, [previewActive, audioOnlyFallback, camEnabled]);
+
+  useEffect(() => {
+    if (remoteConnected && remoteVideoRef.current && remoteStreamRef.current) {
+      remoteVideoRef.current.srcObject = remoteStreamRef.current;
+    }
+  }, [remoteConnected]);
 
   const loadCalls = useCallback(async () => {
     if (!user?.id) {
@@ -74,12 +88,13 @@ export const CallsPage: React.FC = () => {
       return;
     }
     setLoading(true);
-    const { data } = await supabase
-      .from('calls')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(25);
+    const [{ data }, { data: hubData }] = await Promise.all([
+      supabase.from('calls').select('*').order('created_at', { ascending: false }).limit(25),
+      supabase.rpc('get_friends_hub_data'),
+    ]);
     setCalls((data ?? []) as CallRecord[]);
+    const hub = hubData as FriendsHubData | null;
+    setFriends((hub?.friends ?? []).map((f) => f.profile));
     setLoading(false);
   }, [user?.id]);
 
@@ -94,6 +109,7 @@ export const CallsPage: React.FC = () => {
     roomRef.current = null;
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
+    remoteStreamRef.current = null;
     setPreviewActive(false);
     setRemoteConnected(false);
     setIceState('closed');
@@ -101,21 +117,31 @@ export const CallsPage: React.FC = () => {
 
   useEffect(() => {
     loadCalls();
+    const roomParam = new URLSearchParams(window.location.search).get('room');
+    if (roomParam) setJoinCode(roomParam.trim().toUpperCase());
     return () => cleanupMedia();
   }, [loadCalls, cleanupMedia]);
 
-  // Free-First 1:1 WebRTC P2P Call via Supabase Realtime Broadcast + Free Google STUN
+  // Free-First 1:1 WebRTC P2P Call via Supabase Realtime Broadcast + Dynamic STUN/TURN
   const connectP2PWebRTC = async (call: CallRecord, isInitiator: boolean) => {
     cleanupMedia();
     setActiveCall(call);
     const wantVideo = !audioOnlyFallback && call.call_type.includes('video');
-    setCallStatus({ state: 'connecting', message: 'Initializing local camera/mic and Supabase Realtime WebRTC signaling...' });
+    setCallStatus({ state: 'connecting', message: 'Fetching ICE/TURN config and initializing local media...' });
+
+    let iceServers: RTCIceServer[] = FREE_STUN_SERVERS;
+    const iceRes = await Promise.race([
+      callEdgeFunction<{ iceServers?: RTCIceServer[]; turnConfigured?: boolean }>('livekit-token', { action: 'ice_config' }, true),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]);
+    if (iceRes && iceRes.ok && Array.isArray(iceRes.data?.iceServers) && iceRes.data.iceServers.length > 0) {
+      iceServers = iceRes.data.iceServers;
+    }
 
     let stream: MediaStream | null = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: wantVideo });
       localStreamRef.current = stream;
-      if (localVideoRef.current) localVideoRef.current.srcObject = stream;
       setPreviewActive(true);
     } catch {
       setCallStatus({
@@ -125,13 +151,13 @@ export const CallsPage: React.FC = () => {
       return;
     }
 
-    const pc = new RTCPeerConnection({ iceServers: FREE_STUN_SERVERS });
+    const pc = new RTCPeerConnection({ iceServers });
     pcRef.current = pc;
     stream.getTracks().forEach((track) => pc.addTrack(track, stream!));
 
     pc.ontrack = (ev) => {
-      if (remoteVideoRef.current && ev.streams[0]) {
-        remoteVideoRef.current.srcObject = ev.streams[0];
+      if (ev.streams[0]) {
+        remoteStreamRef.current = ev.streams[0];
         setRemoteConnected(true);
       }
     };
@@ -271,34 +297,54 @@ export const CallsPage: React.FC = () => {
       .select('*')
       .single();
 
-    if (!error && data) {
-      const created = data as CallRecord;
-      await supabase.from('call_participants').insert({
-        call_id: created.id,
-        user_id: user.id,
-        role: 'host',
-        status: 'joined',
-        joined_at: new Date().toISOString(),
-      });
-      setCallTitle('');
-      setScheduledAt('');
-      loadCalls();
-      if (!created.scheduled_at) {
-        if (isP2P) await connectP2PWebRTC(created, true);
-        else await connectToLiveKit(created);
-      }
+    if (error || !data) {
+      setCallStatus({ state: 'blocked', message: `Could not create call room: ${error?.message ?? 'Unknown error'}` });
+      return;
     }
+
+    const created = data as CallRecord;
+    await supabase.from('call_participants').insert({
+      call_id: created.id,
+      user_id: user.id,
+      role: 'host',
+      status: 'joined',
+      joined_at: new Date().toISOString(),
+    });
+    setCallTitle('');
+    setScheduledAt('');
+    loadCalls();
+    if (!created.scheduled_at) {
+      if (isP2P) await connectP2PWebRTC(created, true);
+      else await connectToLiveKit(created);
+    }
+  };
+
+  const handleCallFriend = async (targetId: string, type: 'voice_1to1' | 'video_1to1') => {
+    setCallStatus({ state: 'connecting', message: 'Checking call privacy and initiating 1:1 call...' });
+    const { data, error } = await supabase.rpc('start_direct_call', {
+      p_target_id: targetId,
+      p_call_type: type,
+    });
+    if (error || !data) {
+      setCallStatus({ state: 'blocked', message: error?.message ?? 'Could not initiate direct call.' });
+      return;
+    }
+    const record = data as CallRecord;
+    loadCalls();
+    await connectP2PWebRTC(record, true);
   };
 
   const handleJoinByCode = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!joinCode.trim()) return;
-    const { data } = await supabase
-      .from('calls')
-      .select('*')
-      .eq('room_code', joinCode.trim().toUpperCase())
-      .maybeSingle();
-    if (!data) {
+    const { data, error } = await supabase.rpc('join_call_by_room_code', {
+      p_room_code: joinCode.trim().toUpperCase(),
+    });
+    if (error) {
+      setCallStatus({ state: 'blocked', message: error.message });
+      return;
+    }
+    if (!data || !(data as CallRecord).id) {
       setCallStatus({ state: 'blocked', message: `No active or scheduled room matches code "${joinCode.trim().toUpperCase()}".` });
       return;
     }
@@ -355,6 +401,35 @@ export const CallsPage: React.FC = () => {
 
   return (
     <div style={{ maxWidth: 1120, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {!activeCall && callStatus.message && (
+        <div className={`z-alert ${callStatus.state === 'blocked' ? 'warning' : 'info'}`} role="status">
+          <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+          <span style={{ fontSize: 'var(--text-xs)' }}>{callStatus.message}</span>
+        </div>
+      )}
+
+      {!activeCall && friends.length > 0 && (
+        <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <h3 className="font-display" style={{ fontSize: 'var(--text-sm)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <PhoneCall size={15} /> Quick 1:1 Call with Friends (Privacy &amp; Block Enforced)
+          </h3>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {friends.slice(0, 8).map((f) => (
+              <div key={f.id} className="z-card-elevated" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px' }}>
+                <div style={{ fontSize: 'var(--text-xs)' }}>
+                  <strong>{f.display_name}</strong> <span style={{ color: 'var(--text-muted)' }}>@{f.username}</span>
+                </div>
+                <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => handleCallFriend(f.id, 'voice_1to1')} title="Voice Call">
+                  <PhoneCall size={13} />
+                </button>
+                <button type="button" className="z-btn z-btn-primary z-btn-sm" onClick={() => handleCallFriend(f.id, 'video_1to1')} title="Video Call">
+                  <Video size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {activeCall && (
         <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>

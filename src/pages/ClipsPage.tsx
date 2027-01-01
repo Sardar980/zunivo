@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { fetchPublicProfilesMap } from '../lib/identity';
 import { shareViaNativeSheet } from '../lib/nativeBridge';
 import { EmptyState, LoadingBlock } from '../components/StatusViews';
 import type { Clip } from '../types/database';
@@ -58,10 +59,12 @@ export const ClipsPage: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     const [{ data: clipRows }, { data: trackRows }] = await Promise.all([
-      supabase.from('clips').select('*, author:profiles(*)').eq('is_draft', false).order('created_at', { ascending: false }).limit(25),
+      supabase.from('clips').select('*').eq('is_draft', false).order('created_at', { ascending: false }).limit(25),
       supabase.from('licensed_audio_tracks').select('*').eq('is_active', true),
     ]);
-    setClips((clipRows ?? []) as unknown as Clip[]);
+    const list = (clipRows ?? []) as unknown as Clip[];
+    const profMap = await fetchPublicProfilesMap(list.map((c) => c.author_id));
+    setClips(list.map((c) => ({ ...c, author: profMap[c.author_id] as unknown as Clip['author'] })));
     setTracks((trackRows ?? []) as AudioTrack[]);
     setLoading(false);
   }, []);

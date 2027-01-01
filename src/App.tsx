@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AppShell } from './components/AppShell';
@@ -7,8 +7,13 @@ import { SplashScreen } from './components/BrandMark';
 import { LoadingBlock } from './components/StatusViews';
 import { HomeFeedPage } from './pages/HomeFeedPage';
 import { AuthPage } from './pages/AuthPage';
+import { AuthCallbackPage } from './pages/AuthCallbackPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { OnboardingPage } from './pages/OnboardingPage';
 
 // Code-split heavy routes for fast cold start & low-RAM Android device memory efficiency
+const FriendsPage = lazy(() => import('./pages/FriendsPage').then((m) => ({ default: m.FriendsPage })));
+const PublicProfilePage = lazy(() => import('./pages/PublicProfilePage').then((m) => ({ default: m.PublicProfilePage })));
 const ChatsPage = lazy(() => import('./pages/ChatsPage').then((m) => ({ default: m.ChatsPage })));
 const CallsPage = lazy(() => import('./pages/CallsPage').then((m) => ({ default: m.CallsPage })));
 const ClipsPage = lazy(() => import('./pages/ClipsPage').then((m) => ({ default: m.ClipsPage })));
@@ -28,7 +33,8 @@ const RouteFallback: React.FC = () => (
 );
 
 const AppRoutes: React.FC = () => {
-  const { loading } = useAuth();
+  const { loading, user, profile } = useAuth();
+  const location = useLocation();
   const [splashDone, setSplashDone] = useState(false);
 
   useEffect(() => {
@@ -40,12 +46,25 @@ const AppRoutes: React.FC = () => {
     return <SplashScreen />;
   }
 
+  // Mandatory username onboarding gate for new Google OAuth / Email users and existing auto-generated zunivo_* accounts
+  const bypassOnboarding =
+    location.pathname === '/onboarding' ||
+    location.pathname.startsWith('/auth');
+  if (user && profile && profile.username_confirmed === false && !bypassOnboarding) {
+    return <Navigate to="/onboarding" replace />;
+  }
+
   return (
     <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route path="/auth" element={<AuthPage />} />
+        <Route path="/auth/callback" element={<AuthCallbackPage />} />
+        <Route path="/auth/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/onboarding" element={<OnboardingPage />} />
         <Route path="/" element={<AppShell><HomeFeedPage /></AppShell>} />
         <Route path="/explore" element={<AppShell><HomeFeedPage exploreMode /></AppShell>} />
+        <Route path="/friends" element={<AppShell><FriendsPage /></AppShell>} />
+        <Route path="/u/:identifier" element={<AppShell><PublicProfilePage /></AppShell>} />
         <Route path="/chats" element={<AppShell noPad><ChatsPage /></AppShell>} />
         <Route path="/calls" element={<AppShell><CallsPage /></AppShell>} />
         <Route path="/clips" element={<AppShell><ClipsPage /></AppShell>} />

@@ -17,6 +17,7 @@ import {
   Sparkles,
   Sun,
   User,
+  UserCheck,
   Users,
   X,
   CircleDot,
@@ -41,6 +42,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [incomingFriendReqs, setIncomingFriendReqs] = useState(0);
 
   const isAdmin = profile?.role === 'super_admin' || profile?.role === 'moderator';
 
@@ -51,20 +53,30 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
   useEffect(() => {
     if (!user?.id) {
       setUnreadNotifs(0);
+      setIncomingFriendReqs(0);
       return;
     }
-    const loadUnread = async () => {
-      const { count } = await supabase
-        .from('notifications')
-        .select('id', { count: 'exact', head: true })
-        .eq('recipient_id', user.id)
-        .eq('is_read', false);
-      setUnreadNotifs(count ?? 0);
+    const loadCounts = async () => {
+      const [{ count: notifCount }, { count: reqCount }] = await Promise.all([
+        supabase
+          .from('notifications')
+          .select('id', { count: 'exact', head: true })
+          .eq('recipient_id', user.id)
+          .eq('is_read', false),
+        supabase
+          .from('friend_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('recipient_id', user.id)
+          .eq('status', 'pending'),
+      ]);
+      setUnreadNotifs(notifCount ?? 0);
+      setIncomingFriendReqs(reqCount ?? 0);
     };
-    loadUnread();
+    loadCounts();
     const ch = supabase
-      .channel(`notif-badge:${user.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${user.id}` }, loadUnread)
+      .channel(`shell-badges:${user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${user.id}` }, loadCounts)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_requests', filter: `recipient_id=eq.${user.id}` }, loadCounts)
       .subscribe();
     return () => {
       supabase.removeChannel(ch);
@@ -73,6 +85,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
 
   const navItems: NavEntry[] = [
     { to: '/', label: 'Home', icon: <Home size={20} /> },
+    { to: '/friends', label: 'Friends', icon: <UserCheck size={20} /> },
     { to: '/chats', label: 'Chats', icon: <MessageSquare size={20} /> },
     { to: '/calls', label: 'Calls', icon: <PhoneCall size={20} /> },
     { to: '/clips', label: 'Clips', icon: <Clapperboard size={20} /> },
@@ -90,12 +103,15 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
 
   const mobileTabs = [
     { to: '/', label: 'Home', icon: <Home size={20} /> },
+    { to: '/friends', label: 'Friends', icon: <UserCheck size={20} /> },
     { to: '/chats', label: 'Chats', icon: <MessageSquare size={20} /> },
     { to: '/calls', label: 'Calls', icon: <PhoneCall size={20} /> },
-    { to: '/clips', label: 'Clips', icon: <Clapperboard size={20} /> },
   ];
 
-  const currentTitle = navItems.find((n) => n.to === location.pathname)?.label ?? 'ZUNIVO';
+  const currentTitle =
+    location.pathname.startsWith('/u/')
+      ? 'Public Profile'
+      : navItems.find((n) => n.to === location.pathname)?.label ?? 'ZUNIVO';
 
   return (
     <div className="z-shell">
@@ -116,6 +132,11 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
             >
               {item.icon}
               <span className="nav-label truncate">{item.label}</span>
+              {item.to === '/friends' && incomingFriendReqs > 0 && (
+                <span className="nav-label z-pill info" style={{ marginLeft: 'auto', fontSize: 10, padding: '2px 6px' }}>
+                  {incomingFriendReqs}
+                </span>
+              )}
               {item.to === '/admin' && isAdmin && (
                 <span className="nav-label z-pill info" style={{ marginLeft: 'auto', fontSize: 10, padding: '2px 6px' }}>
                   RBAC
@@ -137,7 +158,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
             color: 'var(--text-muted)',
           }}
         >
-          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v1.1.0</span>
+          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v1.2.0</span>
           <span>Sardar Mobeen • Mobeen Digital Solutions</span>
         </div>
       </aside>

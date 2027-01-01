@@ -96,3 +96,43 @@ export async function getDeviceFingerprint(): Promise<string> {
   localStorage.setItem(key, generated);
   return generated;
 }
+
+export async function registerAndroidPushToken(
+  onToken: (token: string) => void | Promise<void>,
+  onDeepLink?: (path: string) => void,
+): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const { PushNotifications } = await import('@capacitor/push-notifications');
+    let perm = await PushNotifications.checkPermissions();
+    if (perm.receive === 'prompt') {
+      perm = await PushNotifications.requestPermissions();
+    }
+    if (perm.receive !== 'granted') return false;
+
+    await PushNotifications.addListener('registration', (token) => {
+      void onToken(token.value);
+    });
+    await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+      const link = action.notification.data?.deepLink;
+      if (typeof link === 'string' && onDeepLink) onDeepLink(link);
+    });
+    await PushNotifications.register();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function listenAndroidDeepLinks(onUrl: (url: string) => void): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    const { App } = await import('@capacitor/app');
+    await App.addListener('appUrlOpen', ({ url }) => {
+      if (url) onUrl(url);
+    });
+  } catch {
+    // ignore on web
+  }
+}
+

@@ -1,10 +1,42 @@
 export type UserRole = 'user' | 'creator' | 'moderator' | 'super_admin';
 export type SubscriptionTier = 'free' | 'plus' | 'creator' | 'business' | 'enterprise';
 
+export interface PublicProfile {
+  id: string;
+  zunivo_uid: string;
+  username: string;
+  display_name: string;
+  bio: string;
+  avatar_url: string | null;
+  cover_url?: string | null;
+  is_verified: boolean;
+  is_private?: boolean;
+  is_online: boolean;
+  last_seen_at?: string;
+  created_at?: string;
+}
+
+export type RelationshipStatus = 'self' | 'friends' | 'outgoing_pending' | 'incoming_pending' | 'none';
+
+export interface FriendDirectoryUser extends PublicProfile {
+  relationship_status: RelationshipStatus;
+  request_id: string | null;
+}
+
+export interface FriendsHubData {
+  friends: Array<{ friendship_id: string; since: string; profile: PublicProfile }>;
+  incoming: Array<{ request_id: string; created_at: string; profile: PublicProfile }>;
+  sent: Array<{ request_id: string; created_at: string; profile: PublicProfile }>;
+  blocked: Array<{ block_id: string; blocked_at: string; reason: string | null; profile: PublicProfile }>;
+  recent: Array<{ last_interacted_at: string; source: 'chat' | 'call'; is_friend: boolean; profile: PublicProfile }>;
+}
+
 export interface Profile {
   id: string;
   zunivo_uid: string;
   username: string;
+  username_confirmed: boolean;
+  username_updated_at: string | null;
   display_name: string;
   bio: string;
   avatar_url: string | null;
@@ -52,7 +84,7 @@ export interface Conversation {
     is_archived: boolean;
     is_pinned: boolean;
     unread_count: number;
-    profile?: Profile;
+    profile?: PublicProfile;
   }>;
 }
 

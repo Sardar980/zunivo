@@ -38,7 +38,17 @@ export const COUNTRIES: CountryDialCode[] = [
 ];
 
 export function formatPhoneToE164(country: CountryDialCode, rawLocal: string): { valid: boolean; e164: string; error?: string } {
-  const digits = rawLocal.replace(/\D/g, '').replace(/^0+/, '');
+  const dialDigits = country.dial.replace(/\D/g, '');
+  let digits = rawLocal.replace(/\D/g, '');
+
+  // Support users pasting "+92 300 1234567", "0092 300 1234567", or "923001234567" while Pakistan (+92) is selected
+  if (digits.startsWith(`00${dialDigits}`) && digits.length - (dialDigits.length + 2) >= country.minDigits) {
+    digits = digits.slice(dialDigits.length + 2);
+  } else if (digits.startsWith(dialDigits) && digits.length - dialDigits.length >= country.minDigits && digits.length > country.maxDigits) {
+    digits = digits.slice(dialDigits.length);
+  }
+
+  digits = digits.replace(/^0+/, '');
   if (digits.length < country.minDigits || digits.length > country.maxDigits) {
     return {
       valid: false,
