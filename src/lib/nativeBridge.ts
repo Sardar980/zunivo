@@ -19,8 +19,91 @@ interface ZunivoNativePluginInterface {
 
 const ZunivoNative = registerPlugin<ZunivoNativePluginInterface>('ZunivoNative');
 
+let pushListenersBound = false;
+
 export const isNativeAndroid = (): boolean =>
   Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+
+export interface ParsedDeepLink {
+  kind: 'auth_code' | 'auth_tokens' | 'auth_otp' | 'auth_reset' | 'auth_error' | 'route' | 'ignored';
+  code?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  tokenHash?: string;
+  otpType?: 'signup' | 'email' | 'email_change';
+  routePath?: string;
+  errorQuery?: string;
+}
+
+/**
+ * Pure parser for ZUNIVO custom scheme (`zunivo://...`) and verified HTTPS App Links (`https://zunivo-lake.vercel.app/...`).
+ */
+export function parseZunivoDeepLink(rawUrl: string): ParsedDeepLink {
+  try {
+    const parsed = new URL(rawUrl);
+    const scheme = parsed.protocol.replace(':', '').toLowerCase();
+    const isCustomScheme = scheme === 'zunivo';
+    const isVerifiedHost = scheme === 'https' && parsed.hostname.toLowerCase() === 'zunivo-lake.vercel.app';
+    if (!isCustomScheme && !isVerifiedHost) {
+      return { kind: 'ignored' };
+    }
+
+    const fullPath = isCustomScheme
+      ? `/${[parsed.host, parsed.pathname.replace(/^\/+/, '')].filter(Boolean).join('/')}`
+      : parsed.pathname || '/';
+    const normalizedPath = fullPath.replace(/\/+/g, '/');
+    const lowerPath = normalizedPath.toLowerCase();
+
+    const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+    const type = parsed.searchParams.get('type') || hashParams.get('type') || '';
+    const errDesc =
+      parsed.searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      parsed.searchParams.get('error') ||
+      hashParams.get('error');
+
+    if (lowerPath.includes('reset-password') || type === 'recovery') {
+      return {
+        kind: 'auth_reset',
+        routePath: `/auth/reset-password${parsed.search}${parsed.hash}`,
+      };
+    }
+
+    if (errDesc) {
+      return {
+        kind: 'auth_error',
+        errorQuery: parsed.search || `?error_description=${encodeURIComponent(errDesc)}`,
+      };
+    }
+
+    const code = parsed.searchParams.get('code');
+    if (code) {
+      return { kind: 'auth_code', code };
+    }
+
+    const accessToken = hashParams.get('access_token') || parsed.searchParams.get('access_token');
+    const refreshToken = hashParams.get('refresh_token') || parsed.searchParams.get('refresh_token');
+    if (accessToken && refreshToken) {
+      return { kind: 'auth_tokens', accessToken, refreshToken };
+    }
+
+    const tokenHash = parsed.searchParams.get('token_hash');
+    if (tokenHash && (type === 'signup' || type === 'email' || type === 'email_change')) {
+      return { kind: 'auth_otp', tokenHash, otpType: type };
+    }
+
+    if (normalizedPath && !lowerPath.startsWith('/auth/callback')) {
+      return {
+        kind: 'route',
+        routePath: `${normalizedPath}${parsed.search}`,
+      };
+    }
+
+    return { kind: 'ignored' };
+  } catch {
+    return { kind: 'ignored' };
+  }
+}
 
 export async function triggerHaptic(light = true): Promise<void> {
   try {
@@ -110,29 +193,154 @@ export async function registerAndroidPushToken(
     }
     if (perm.receive !== 'granted') return false;
 
-    await PushNotifications.addListener('registration', (token) => {
-      void onToken(token.value);
-    });
-    await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-      const link = action.notification.data?.deepLink;
-      if (typeof link === 'string' && onDeepLink) onDeepLink(link);
-    });
+    if (!pushListenersBound) {
+      pushListenersBound = true;
+      await PushNotifications.addListener('registration', (token) => {
+        void onToken(token.value);
+      });
+      await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
+        const link = action.notification.data?.deepLink;
+        if (typeof link === 'string' && link.startsWith('/') && onDeepLink) {
+          onDeepLink(link);
+        }
+      });
+    }
     await PushNotifications.register();
     return true;
   } catch {
+    // Safe fallback when Firebase google-services.json is not yet provisioned
     return false;
   }
 }
 
-export async function listenAndroidDeepLinks(onUrl: (url: string) => void): Promise<void> {
-  if (!isNativeAndroid()) return;
+export async function listenAndroidDeepLinks(onUrl: (url: string) => void): Promise<() => void> {
+  if (!isNativeAndroid()) return () => {};
+  const handledUrls = new Set<string>();
+  const dispatchOnce = (url?: string | null) => {
+    if (!url || handledUrls.has(url)) return;
+    handledUrls.add(url);
+    onUrl(url);
+  };
+
   try {
     const { App } = await import('@capacitor/app');
-    await App.addListener('appUrlOpen', ({ url }) => {
-      if (url) onUrl(url);
+    // Handle cold-start deep link (e.g., Android killed app during Chrome Custom Tab OAuth)
+    const launch = await App.getLaunchUrl();
+    if (launch?.url) {
+      dispatchOnce(launch.url);
+    }
+    // Handle warm deep links while app is in memory
+    const handle = await App.addListener('appUrlOpen', ({ url }) => {
+      dispatchOnce(url);
     });
+    return () => {
+      void handle.remove();
+    };
   } catch {
-    // ignore on web
+    return () => {};
   }
 }
 
+export async function listenAndroidBackButton(onBack: (canGoBack: boolean) => void): Promise<() => void> {
+  if (!isNativeAndroid()) return () => {};
+  try {
+    const { App } = await import('@capacitor/app');
+    const handle = await App.addListener('backButton', ({ canGoBack }) => {
+      onBack(canGoBack);
+    });
+    return () => {
+      void handle.remove();
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function minimizeOrExitAndroidApp(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    const { App } = await import('@capacitor/app');
+    await App.minimizeApp();
+  } catch {
+    try {
+      const { App } = await import('@capacitor/app');
+      await App.exitApp();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function listenAndroidAppState(onActiveChange: (isActive: boolean) => void): Promise<() => void> {
+  if (!isNativeAndroid()) return () => {};
+  try {
+    const { App } = await import('@capacitor/app');
+    const handle = await App.addListener('appStateChange', ({ isActive }) => {
+      onActiveChange(isActive);
+    });
+    return () => {
+      void handle.remove();
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * Toggles `.z-keyboard-open` on <html> so mobile chat hides the bottom tab bar and keeps
+ * the composer docked cleanly above the soft keyboard on both Capacitor Android and mobile browsers.
+ */
+export function bindMobileKeyboardClass(): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const root = document.documentElement;
+  const cleanups: Array<() => void> = [];
+
+  const setOpen = (open: boolean) => {
+    root.classList.toggle('z-keyboard-open', open);
+  };
+
+  if (isNativeAndroid()) {
+    let disposed = false;
+    void import('@capacitor/keyboard')
+      .then(async ({ Keyboard }) => {
+        if (disposed) return;
+        const h1 = await Keyboard.addListener('keyboardWillShow', () => setOpen(true));
+        const h2 = await Keyboard.addListener('keyboardDidShow', () => setOpen(true));
+        const h3 = await Keyboard.addListener('keyboardWillHide', () => setOpen(false));
+        const h4 = await Keyboard.addListener('keyboardDidHide', () => setOpen(false));
+        cleanups.push(() => {
+          void h1.remove();
+          void h2.remove();
+          void h3.remove();
+          void h4.remove();
+        });
+      })
+      .catch(() => {
+        // fallback to visualViewport below
+      });
+    cleanups.push(() => {
+      disposed = true;
+    });
+  }
+
+  const vv = window.visualViewport;
+  if (vv) {
+    let baseHeight = Math.max(window.innerHeight, vv.height);
+    const onResize = () => {
+      if (window.innerWidth >= 640) {
+        setOpen(false);
+        return;
+      }
+      if (vv.height > baseHeight) baseHeight = vv.height;
+      const heightDrop = baseHeight - vv.height;
+      setOpen(heightDrop > 140);
+    };
+    vv.addEventListener('resize', onResize);
+    cleanups.push(() => vv.removeEventListener('resize', onResize));
+  }
+
+  return () => {
+    setOpen(false);
+    cleanups.forEach((fn) => fn());
+  };
+}

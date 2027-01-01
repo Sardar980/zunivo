@@ -14,6 +14,7 @@ import {
   isCustomWallpaperValue,
   resolveWallpaperPreset,
 } from '../src/lib/wallpapers';
+import { parseZunivoDeepLink } from '../src/lib/nativeBridge';
 
 describe('ZUNIVO v1.3.0 Complete International Country Directory', () => {
   it('includes 190+ international countries with emoji flags and required priority dialing codes', () => {
@@ -82,5 +83,42 @@ describe('ZUNIVO v1.3.0 Wallpapers & Appearance Themes', () => {
     expect(isCustomWallpaperValue(customUrl)).toBe(true);
     expect(String(getWallpaperSurfaceStyle(customUrl, 'light', 0.5).backgroundImage)).toContain(customUrl);
     expect(resolveWallpaperPreset('aurora-fjord')?.name).toBe('Aurora Fjord');
+  });
+});
+
+describe('ZUNIVO v1.3.0 Android Deep Link & App Link Parser', () => {
+  it('parses PKCE OAuth code, implicit tokens, password recovery, errors, and in-app routes safely', () => {
+    expect(parseZunivoDeepLink('zunivo://auth/callback?code=pkce_123')).toEqual({
+      kind: 'auth_code',
+      code: 'pkce_123',
+    });
+
+    expect(parseZunivoDeepLink('zunivo://auth/callback#access_token=at_1&refresh_token=rt_1')).toEqual({
+      kind: 'auth_tokens',
+      accessToken: 'at_1',
+      refreshToken: 'rt_1',
+    });
+
+    expect(parseZunivoDeepLink('zunivo://auth/reset-password?type=recovery#token=xyz')).toEqual({
+      kind: 'auth_reset',
+      routePath: '/auth/reset-password?type=recovery#token=xyz',
+    });
+
+    expect(parseZunivoDeepLink('zunivo://auth/callback?error_description=access_denied').kind).toBe('auth_error');
+
+    expect(parseZunivoDeepLink('zunivo://chats')).toEqual({
+      kind: 'route',
+      routePath: '/chats',
+    });
+
+    expect(parseZunivoDeepLink('https://zunivo-lake.vercel.app/u/sardarmobeen')).toEqual({
+      kind: 'route',
+      routePath: '/u/sardarmobeen',
+    });
+
+    // Reject untrusted external hosts
+    expect(parseZunivoDeepLink('https://untrusted.example.com/auth/callback?code=evil')).toEqual({
+      kind: 'ignored',
+    });
   });
 });

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Image as ImageIcon, Palette, RotateCcw, Sparkles, Upload, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -61,6 +61,44 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Sync modal state every time it opens or active conversation changes (prevents stale previous-chat state)
+  useEffect(() => {
+    if (!open) return;
+    const effectiveScope: WallpaperTargetScope =
+      initialScope === 'single_chat' && !conversationId ? 'all_chats' : initialScope;
+    setScope(effectiveScope);
+    setCategory('all');
+    setErrorMsg(null);
+    if (effectiveScope === 'single_chat') {
+      setSelectedValue(currentConversationWallpaper || appearance.chatWallpaper);
+    } else if (effectiveScope === 'dashboard') {
+      setSelectedValue(appearance.dashboardWallpaper);
+    } else {
+      setSelectedValue(appearance.chatWallpaper);
+    }
+    setOpacity(appearance.chatWallpaperOpacity);
+    setAccent(appearance.accentTheme);
+  }, [
+    open,
+    initialScope,
+    conversationId,
+    currentConversationWallpaper,
+    appearance.chatWallpaper,
+    appearance.dashboardWallpaper,
+    appearance.chatWallpaperOpacity,
+    appearance.accentTheme,
+  ]);
+
+  // Close cleanly on Escape key or Android hardware Back dispatch
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, saving, onClose]);
+
   const visiblePresets = useMemo(
     () =>
       category === 'all'
@@ -74,11 +112,14 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
   const previewStyle = getWallpaperSurfaceStyle(selectedValue, resolved, opacity);
 
   const handleUploadCustom = async (file: File | null) => {
-    if (!file || !user?.id) {
+    if (!file) return;
+    if (!user?.id) {
       setErrorMsg('Sign in to upload a custom wallpaper.');
       return;
     }
-    if (!file.type.startsWith('image/')) {
+    const hasImageMime = Boolean(file.type && file.type.startsWith('image/'));
+    const hasImageExt = /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || '');
+    if (!hasImageMime && !hasImageExt) {
       setErrorMsg('Please select a JPEG, PNG, or WebP image.');
       return;
     }
@@ -402,9 +443,13 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
           <input
             ref={fileRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/*"
             hidden
-            onChange={(e) => handleUploadCustom(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              const picked = e.target.files?.[0] ?? null;
+              e.target.value = '';
+              void handleUploadCustom(picked);
+            }}
           />
           <button
             type="button"

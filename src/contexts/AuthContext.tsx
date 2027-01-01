@@ -2,7 +2,14 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { getOrCreateDeviceIdentity, type DeviceIdentityKeys } from '../lib/e2ee';
-import { getDeviceFingerprint, isNativeAndroid, listenAndroidDeepLinks, registerAndroidPushToken } from '../lib/nativeBridge';
+import {
+  getDeviceFingerprint,
+  isNativeAndroid,
+  listenAndroidAppState,
+  listenAndroidDeepLinks,
+  parseZunivoDeepLink,
+  registerAndroidPushToken,
+} from '../lib/nativeBridge';
 import type { Profile } from '../types/database';
 
 interface AuthContextValue {
@@ -59,36 +66,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Register Android custom-scheme deep link listener once (handles OAuth, Email Verification, and Password Reset)
+  // Register Android custom-scheme & App Link listener once (cold-start + warm OAuth, Email Verify, Password Reset, and in-app routes)
   useEffect(() => {
     if (deepLinkListenerBoundRef.current) return;
     deepLinkListenerBoundRef.current = true;
-    listenAndroidDeepLinks(async (url) => {
-      try {
-        const parsed = new URL(url);
-        const path = `${parsed.host}${parsed.pathname}`.toLowerCase();
-        const code = parsed.searchParams.get('code');
-        const tokenHash = parsed.searchParams.get('token_hash');
-        const type = parsed.searchParams.get('type');
-        const isReset = path.includes('reset-password') || type === 'recovery';
+    let dispose: (() => void) | undefined;
 
-        if (isReset) {
-          const target = `/auth/reset-password${parsed.search}${parsed.hash}`;
+    void listenAndroidDeepLinks(async (url) => {
+      try {
+        const parsed = parseZunivoDeepLink(url);
+        if (parsed.kind === 'ignored') return;
+
+        if (parsed.kind === 'auth_reset' && parsed.routePath) {
+          window.history.replaceState({}, document.title, parsed.routePath);
+          window.location.assign(parsed.routePath);
+          return;
+        }
+        if (parsed.kind === 'auth_error') {
+          const target = `/auth/callback${parsed.errorQuery || ''}`;
           window.history.replaceState({}, document.title, target);
           window.location.assign(target);
           return;
         }
-        if (code) {
-          await supabase.auth.exchangeCodeForSession(code);
+        if (parsed.kind === 'auth_code' && parsed.code) {
+          await supabase.auth.exchangeCodeForSession(parsed.code);
           return;
         }
-        if (tokenHash && (type === 'signup' || type === 'email' || type === 'email_change')) {
-          await supabase.auth.verifyOtp({ token_hash: tokenHash, type });
+        if (parsed.kind === 'auth_tokens' && parsed.accessToken && parsed.refreshToken) {
+          await supabase.auth.setSession({
+            access_token: parsed.accessToken,
+            refresh_token: parsed.refreshToken,
+          });
+          return;
+        }
+        if (parsed.kind === 'auth_otp' && parsed.tokenHash && parsed.otpType) {
+          await supabase.auth.verifyOtp({ token_hash: parsed.tokenHash, type: parsed.otpType });
+          return;
+        }
+        if (parsed.kind === 'route' && parsed.routePath && parsed.routePath.startsWith('/')) {
+          window.history.pushState({}, document.title, parsed.routePath);
+          window.dispatchEvent(new PopStateEvent('popstate'));
         }
       } catch {
         // ignore malformed deep link
       }
+    }).then((cleanup) => {
+      dispose = cleanup;
     });
+
+    return () => {
+      dispose?.();
+    };
   }, []);
 
   const syncDeviceAndKeys = useCallback(async (uid: string) => {
@@ -179,9 +207,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           syncedUidRef.current = uid;
         }
 
-        await registerAndroidPushToken(async (fcmToken) => {
-          await supabase.from('user_devices').update({ fcm_token: fcmToken }).eq('id', dev.id).eq('user_id', uid);
-        });
+        await registerAndroidPushToken(
+          async (fcmToken) => {
+            await supabase.from('user_devices').update({ fcm_token: fcmToken }).eq('id', dev.id).eq('user_id', uid);
+          },
+          (deepLinkPath) => {
+            if (deepLinkPath.startsWith('/')) {
+              window.history.pushState({}, document.title, deepLinkPath);
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            }
+          },
+        );
       }
     } catch {
       // Non-blocking in constrained environments
@@ -230,6 +266,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       listener.subscription.unsubscribe();
     };
   }, []);
+
+  // Sync Android app foreground/background lifecycle for accurate presence & fresh sessions on resume
+  useEffect(() => {
+    const uid = user?.id;
+    if (!uid || !isNativeAndroid()) return;
+    let dispose: (() => void) | undefined;
+
+    void listenAndroidAppState(async (isActive) => {
+      try {
+        const nowIso = new Date().toISOString();
+        await supabase
+          .from('profiles')
+          .update({ is_online: isActive, last_seen_at: nowIso })
+          .eq('id', uid);
+        if (isActive) {
+          await supabase.auth.getSession();
+        }
+      } catch {
+        // ignore transient offline errors on resume
+      }
+    }).then((cleanup) => {
+      dispose = cleanup;
+    });
+
+    return () => {
+      dispose?.();
+    };
+  }, [user?.id]);
 
   // Run profile fetch and device/session sync outside onAuthStateChange to avoid Supabase-js v2 auth lock deadlocks
   useEffect(() => {

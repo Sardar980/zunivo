@@ -1266,6 +1266,7 @@ export const ChatsPage: React.FC = () => {
                 className="z-input"
                 placeholder="Write a message..."
                 value={composerText}
+                onFocus={() => setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 180)}
                 onChange={(e) => { setComposerText(e.target.value); broadcastTyping(); }}
               />
               <button type="submit" className="z-btn z-btn-primary" style={{ paddingInline: 14 }} aria-label="Send message">

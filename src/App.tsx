@@ -1,10 +1,11 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AppShell } from './components/AppShell';
 import { SplashScreen } from './components/BrandMark';
 import { LoadingBlock } from './components/StatusViews';
+import { bindMobileKeyboardClass, listenAndroidBackButton, minimizeOrExitAndroidApp } from './lib/nativeBridge';
 import { HomeFeedPage } from './pages/HomeFeedPage';
 import { AuthPage } from './pages/AuthPage';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
@@ -36,12 +37,43 @@ const RouteFallback: React.FC = () => (
 const AppRoutes: React.FC = () => {
   const { loading, user, profile } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [splashDone, setSplashDone] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setSplashDone(true), 260);
     return () => clearTimeout(t);
   }, []);
+
+  // Track mobile soft keyboard state so chat layout keeps the composer visible above the keyboard
+  useEffect(() => bindMobileKeyboardClass(), []);
+
+  // Android hardware / gesture Back button: dismiss open dialog -> navigate back -> minimize on root
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    void listenAndroidBackButton((canGoBack) => {
+      const openDialog = document.querySelector('[role="dialog"]');
+      if (openDialog) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return;
+      }
+      const isRootRoute = location.pathname === '/' || location.pathname === '/auth';
+      if (!isRootRoute) {
+        if (canGoBack && window.history.length > 1) {
+          navigate(-1);
+        } else {
+          navigate('/', { replace: true });
+        }
+        return;
+      }
+      void minimizeOrExitAndroidApp();
+    }).then((cleanup) => {
+      dispose = cleanup;
+    });
+    return () => {
+      dispose?.();
+    };
+  }, [location.pathname, navigate]);
 
   if (loading || !splashDone) {
     return <SplashScreen />;

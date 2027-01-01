@@ -537,15 +537,34 @@ a {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   height: calc(100dvh - var(--topbar-h) - var(--bottombar-h) - var(--safe-top) - var(--safe-bottom));
-  min-height: 420px;
+  min-height: 240px;
   background: var(--bg-surface);
   overflow: hidden;
   position: relative;
 }
 
+/* When Android / mobile soft keyboard opens, hide fixed bottom nav and fit chat cleanly above IME */
+.z-keyboard-open .z-bottombar {
+  display: none;
+}
+
+.z-keyboard-open .z-content {
+  padding-bottom: 12px;
+}
+
+.z-keyboard-open .z-content.no-pad {
+  padding-bottom: 0;
+}
+
+.z-keyboard-open .z-chat-layout {
+  height: calc(100dvh - var(--topbar-h) - var(--safe-top));
+  min-height: 180px;
+}
+
 @media (min-width: 640px) {
   .z-chat-layout {
     height: calc(100dvh - var(--topbar-h) - var(--safe-top));
+    min-height: 420px;
     grid-template-columns: minmax(260px, 330px) minmax(0, 1fr);
   }
 }
