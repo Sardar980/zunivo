@@ -7,8 +7,11 @@ import {
   Heart,
   Image as ImageIcon,
   MessageCircle,
+  Palette,
+  PhoneCall,
   Send,
   Share2,
+  ShieldOff,
   Sparkles,
   TrendingUp,
   UserPlus,
@@ -20,6 +23,7 @@ import { supabase } from '../lib/supabase';
 import { fetchPublicProfilesMap } from '../lib/identity';
 import { shareViaNativeSheet } from '../lib/nativeBridge';
 import { BrandFooter } from '../components/BrandMark';
+import { WallpaperPickerModal } from '../components/WallpaperPickerModal';
 import { EmptyState, ErrorBanner, LoadingBlock, UserAvatar } from '../components/StatusViews';
 import type { Post, PublicProfile, Story } from '../types/database';
 
@@ -45,6 +49,7 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
   const [comments, setComments] = useState<Array<{ id: string; content: string; created_at: string; author?: PublicProfile }>>([]);
   const [commentText, setCommentText] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
 
   const loadFeed = useCallback(async () => {
     setLoading(true);
@@ -206,6 +211,54 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
     <div className="z-feed-layout">
       {/* Main Feed Column */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+        {/* Authenticated Dashboard Quick Command Center */}
+        {user && profile && !exploreMode && (
+          <div
+            className="z-card"
+            style={{
+              background: 'linear-gradient(135deg, rgba(59,130,246,0.14) 0%, rgba(99,102,241,0.10) 55%, var(--bg-surface) 100%)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <UserAvatar name={profile.display_name} src={profile.avatar_url} size={44} online />
+                <div style={{ minWidth: 0 }}>
+                  <div className="font-display truncate" style={{ fontSize: 'var(--text-base)', fontWeight: 800 }}>
+                    Welcome back, {profile.display_name}
+                  </div>
+                  <div className="truncate" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                    @{profile.username} • <span className="font-mono">{profile.zunivo_uid}</span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="z-btn z-btn-secondary z-btn-sm"
+                onClick={() => setWallpaperOpen(true)}
+              >
+                <Palette size={14} /> Wallpapers &amp; Theme
+              </button>
+            </div>
+            <div className="z-hscroll" style={{ gap: 8 }}>
+              <Link to="/chats" className="z-btn z-btn-primary z-btn-sm">
+                <MessageCircle size={14} /> Private Chats
+              </Link>
+              <Link to="/friends" className="z-btn z-btn-secondary z-btn-sm">
+                <UserPlus size={14} /> Friends &amp; Search
+              </Link>
+              <Link to="/calls" className="z-btn z-btn-secondary z-btn-sm">
+                <PhoneCall size={14} /> Voice &amp; Video Calls
+              </Link>
+              <Link to="/blocked" className="z-btn z-btn-secondary z-btn-sm">
+                <ShieldOff size={14} /> Blocked &amp; Blacklist
+              </Link>
+            </div>
+          </div>
+        )}
+
         {/* Hero Welcome Banner for Visitors */}
         {!user && (
           <div
@@ -224,24 +277,35 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
             />
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="z-pill info">ZUNIVO v1.1.0</span>
+                <span className="z-pill info">ZUNIVO v1.3.0</span>
                 <span style={{ fontSize: 'var(--text-xs)', color: '#94a3b8' }}>Global Social Communication Super App</span>
               </div>
               <h2 className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>
                 One World. Every Connection.
               </h2>
               <p style={{ fontSize: 'var(--text-sm)', color: '#cbd5e1', maxWidth: 620 }}>
-                Private E2EE messaging, LiveKit SFU voice &amp; video rooms, vertical short Clips, 24-hour Stories, Communities, Live Streaming, and the Universal Social Share Studio — designed &amp; developed by Sardar Mobeen • Mobeen Digital Solutions.
+                Private E2EE messaging, LiveKit SFU voice &amp; video rooms, vertical short Clips, 24-hour Stories, Communities, Live Streaming, custom wallpapers, and the Universal Social Share Studio — designed &amp; developed by Sardar Mobeen • Mobeen Digital Solutions.
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
                 <Link to="/auth" className="z-btn z-btn-primary">Create Account / Sign In</Link>
-                <Link to="/share-studio" className="z-btn z-btn-secondary" style={{ color: '#f8fafc', borderColor: 'rgba(255,255,255,0.22)', background: 'rgba(255,255,255,0.08)' }}>
-                  Open Share Studio
-                </Link>
+                <button
+                  type="button"
+                  className="z-btn z-btn-secondary"
+                  style={{ color: '#f8fafc', borderColor: 'rgba(255,255,255,0.22)', background: 'rgba(255,255,255,0.08)' }}
+                  onClick={() => setWallpaperOpen(true)}
+                >
+                  <Palette size={15} /> Preview Themes
+                </button>
               </div>
             </div>
           </div>
         )}
+        <WallpaperPickerModal
+          open={wallpaperOpen}
+          initialScope="dashboard"
+          onClose={() => setWallpaperOpen(false)}
+          onApplied={(msg) => setToast(msg)}
+        />
 
         {/* Stories Strip */}
         {!exploreMode && (

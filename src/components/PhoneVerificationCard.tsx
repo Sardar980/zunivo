@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Clock, Phone, RefreshCw, ShieldCheck } from 'lucide-react';
-import { COUNTRIES, formatPhoneToE164 } from '../lib/countries';
+import { findCountryByCode, formatPhoneToE164 } from '../lib/countries';
+import { CountrySelector } from './CountrySelector';
 import { callEdgeFunction } from '../lib/supabase';
 import { getCooldownRemaining, startCooldown } from '../lib/authValidation';
 import {
@@ -27,7 +28,7 @@ export const PhoneVerificationCard: React.FC<PhoneVerificationCardProps> = ({
   onPhoneVerified,
 }) => {
   const [countryCode, setCountryCode] = useState(
-    COUNTRIES.some((c) => c.code === defaultCountryCode) ? (defaultCountryCode as string) : 'PK',
+    () => findCountryByCode(defaultCountryCode || 'PK').code,
   );
   const [localPhone, setLocalPhone] = useState('');
   const [pendingE164, setPendingE164] = useState<string | null>(null);
@@ -40,7 +41,7 @@ export const PhoneVerificationCard: React.FC<PhoneVerificationCardProps> = ({
   const [editing, setEditing] = useState(!currentPhone || !phoneVerified);
   const [msg, setMsg] = useState<{ type: 'success' | 'warning' | 'danger' | 'info'; text: string } | null>(null);
 
-  const selectedCountry = COUNTRIES.find((c) => c.code === countryCode) ?? COUNTRIES[0];
+  const selectedCountry = findCountryByCode(countryCode);
 
   useEffect(() => {
     let active = true;
@@ -228,24 +229,19 @@ export const PhoneVerificationCard: React.FC<PhoneVerificationCardProps> = ({
           <div className="z-grid-2" style={{ gap: 10 }}>
             <div>
               <label className="z-label" htmlFor="settings-phone-country">Country / Region</label>
-              <select
+              <CountrySelector
                 id="settings-phone-country"
-                className="z-select"
                 value={countryCode}
-                onChange={(e) => setCountryCode(e.target.value)}
-              >
-                {COUNTRIES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.name} ({c.dial})
-                  </option>
-                ))}
-              </select>
+                onChange={setCountryCode}
+                disabled={busy}
+              />
             </div>
             <div>
               <label className="z-label" htmlFor="settings-phone-input">New Phone Number</label>
               <div style={{ display: 'flex', gap: 6 }}>
-                <div className="z-input font-mono" style={{ width: 68, flexShrink: 0, textAlign: 'center', fontWeight: 600 }}>
-                  {selectedCountry.dial}
+                <div className="z-input font-mono" style={{ width: 82, flexShrink: 0, textAlign: 'center', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                  <span aria-hidden="true">{selectedCountry.flag}</span>
+                  <span>{selectedCountry.dial}</span>
                 </div>
                 <input
                   id="settings-phone-input"

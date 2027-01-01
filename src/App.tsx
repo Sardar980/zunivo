@@ -13,6 +13,7 @@ import { OnboardingPage } from './pages/OnboardingPage';
 
 // Code-split heavy routes for fast cold start & low-RAM Android device memory efficiency
 const FriendsPage = lazy(() => import('./pages/FriendsPage').then((m) => ({ default: m.FriendsPage })));
+const BlockedUsersPage = lazy(() => import('./pages/BlockedUsersPage').then((m) => ({ default: m.BlockedUsersPage })));
 const PublicProfilePage = lazy(() => import('./pages/PublicProfilePage').then((m) => ({ default: m.PublicProfilePage })));
 const ChatsPage = lazy(() => import('./pages/ChatsPage').then((m) => ({ default: m.ChatsPage })));
 const CallsPage = lazy(() => import('./pages/CallsPage').then((m) => ({ default: m.CallsPage })));
@@ -64,6 +65,7 @@ const AppRoutes: React.FC = () => {
         <Route path="/" element={<AppShell><HomeFeedPage /></AppShell>} />
         <Route path="/explore" element={<AppShell><HomeFeedPage exploreMode /></AppShell>} />
         <Route path="/friends" element={<AppShell><FriendsPage /></AppShell>} />
+        <Route path="/blocked" element={<AppShell><BlockedUsersPage /></AppShell>} />
         <Route path="/u/:identifier" element={<AppShell><PublicProfilePage /></AppShell>} />
         <Route path="/chats" element={<AppShell noPad><ChatsPage /></AppShell>} />
         <Route path="/calls" element={<AppShell><CallsPage /></AppShell>} />

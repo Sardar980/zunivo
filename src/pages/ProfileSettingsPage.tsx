@@ -10,7 +10,9 @@ import {
   Laptop,
   Lock,
   LogOut,
+  Palette,
   Shield,
+  ShieldOff,
   Trash2,
   Upload,
   User,
@@ -21,8 +23,10 @@ import { useTheme, type ThemeMode } from '../contexts/ThemeContext';
 import { callEdgeFunction, supabase } from '../lib/supabase';
 import { getAuthRedirectUrl, validatePassword } from '../lib/authValidation';
 import { getUsernameCooldownInfo, validateHandleStrict } from '../lib/identity';
+import { resolveWallpaperPreset } from '../lib/wallpapers';
 import { BrandFooter, BrandMark } from '../components/BrandMark';
 import { PhoneVerificationCard } from '../components/PhoneVerificationCard';
+import { WallpaperPickerModal, type WallpaperTargetScope } from '../components/WallpaperPickerModal';
 import { EmptyState, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
 import type { NotificationItem } from '../types/database';
 
@@ -30,7 +34,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
   initialTab = 'profile',
 }) => {
   const { user, profile, refreshProfile, signOutCurrent, signOutAllDevices } = useAuth();
-  const { mode, setMode } = useTheme();
+  const { mode, setMode, appearance } = useTheme();
   const navigate = useNavigate();
   const [tab, setTab] = useState<'profile' | 'settings' | 'notifications' | 'legal'>(initialTab);
 
@@ -38,8 +42,15 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
   const [bio, setBio] = useState(profile?.bio ?? '');
   const [isPrivate, setIsPrivate] = useState(profile?.is_private ?? false);
   const [readReceipts, setReadReceipts] = useState(profile?.read_receipts_enabled ?? true);
+  const [onlineStatusVisibility, setOnlineStatusVisibility] = useState<'everyone' | 'contacts' | 'nobody'>(
+    profile?.online_status_visibility ?? 'everyone',
+  );
+  const [lastSeenVisibility, setLastSeenVisibility] = useState<'everyone' | 'contacts' | 'nobody'>(
+    profile?.last_seen_visibility ?? 'everyone',
+  );
   const [messagePrivacy, setMessagePrivacy] = useState(profile?.message_privacy ?? 'everyone');
   const [callPrivacy, setCallPrivacy] = useState(profile?.call_privacy ?? 'everyone');
+  const [wallpaperScope, setWallpaperScope] = useState<WallpaperTargetScope | null>(null);
 
   // Avatar upload & username change (14-day cooldown)
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -73,6 +84,8 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
       setBio(profile.bio ?? '');
       setIsPrivate(profile.is_private);
       setReadReceipts(profile.read_receipts_enabled);
+      setOnlineStatusVisibility(profile.online_status_visibility);
+      setLastSeenVisibility(profile.last_seen_visibility);
       setMessagePrivacy(profile.message_privacy);
       setCallPrivacy(profile.call_privacy);
       setDesiredUsername(profile.username);
@@ -230,8 +243,11 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
         bio: bio.trim(),
         is_private: isPrivate,
         read_receipts_enabled: readReceipts,
+        online_status_visibility: onlineStatusVisibility,
+        last_seen_visibility: lastSeenVisibility,
         message_privacy: messagePrivacy,
         call_privacy: callPrivacy,
+        theme_preference: mode,
       })
       .eq('id', user.id);
 
@@ -478,6 +494,40 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
 
       {tab === 'settings' && profile && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Appearance, Themes & Wallpapers */}
+          <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Palette size={16} style={{ color: 'var(--brand-cobalt-bright)' }} /> Appearance, Themes &amp; Wallpapers
+              </h3>
+              <span className="z-pill info" style={{ textTransform: 'capitalize' }}>Accent: {appearance.accentTheme}</span>
+            </div>
+            <div className="z-grid-2" style={{ gap: 10 }}>
+              <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
+                  <strong>Dashboard Background</strong>
+                  <div className="truncate" style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                    {resolveWallpaperPreset(appearance.dashboardWallpaper)?.name ?? 'Custom Uploaded Wallpaper'}
+                  </div>
+                </div>
+                <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => setWallpaperScope('dashboard')}>
+                  Customize
+                </button>
+              </div>
+              <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
+                  <strong>Global Chat Wallpaper</strong>
+                  <div className="truncate" style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                    {resolveWallpaperPreset(appearance.chatWallpaper)?.name ?? 'Custom Uploaded Wallpaper'}
+                  </div>
+                </div>
+                <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => setWallpaperScope('all_chats')}>
+                  Customize
+                </button>
+              </div>
+            </div>
+          </div>
+
           <form onSubmit={handleSaveProfile} className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700 }}>Privacy Center</h3>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm)' }}>
@@ -489,6 +539,30 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
               Send Read Receipts in Private Chats
             </label>
             <div className="z-grid-2">
+              <div>
+                <label className="z-label">Online Status Visibility</label>
+                <select
+                  className="z-select"
+                  value={onlineStatusVisibility}
+                  onChange={(e) => setOnlineStatusVisibility(e.target.value as typeof onlineStatusVisibility)}
+                >
+                  <option value="everyone">Everyone</option>
+                  <option value="contacts">Friends Only (Contacts)</option>
+                  <option value="nobody">Nobody (Hide Online Dot)</option>
+                </select>
+              </div>
+              <div>
+                <label className="z-label">Last Seen Visibility</label>
+                <select
+                  className="z-select"
+                  value={lastSeenVisibility}
+                  onChange={(e) => setLastSeenVisibility(e.target.value as typeof lastSeenVisibility)}
+                >
+                  <option value="everyone">Everyone</option>
+                  <option value="contacts">Friends Only (Contacts)</option>
+                  <option value="nobody">Nobody</option>
+                </select>
+              </div>
               <div>
                 <label className="z-label">Who can message me</label>
                 <select className="z-select" value={messagePrivacy} onChange={(e) => setMessagePrivacy(e.target.value as typeof messagePrivacy)}>
@@ -506,9 +580,14 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
                 </select>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
               <button type="submit" className="z-btn z-btn-primary z-btn-sm">Save Privacy Controls</button>
-              <Link to="/friends?tab=blocked" className="z-btn z-btn-secondary z-btn-sm">Manage Blocked Users</Link>
+              <Link to="/blocked?tab=blocked" className="z-btn z-btn-secondary z-btn-sm">
+                <ShieldOff size={13} /> Blocked Users
+              </Link>
+              <Link to="/blocked?tab=blacklist" className="z-btn z-btn-danger z-btn-sm">
+                Blacklist Management
+              </Link>
             </div>
           </form>
 
@@ -695,7 +774,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
           <BrandMark variant="vertical" size={64} showTagline />
           <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong>Brand &amp; Creator Information</strong>
-            <div>Product: ZUNIVO — Global Social Communication Super App (Version 1.2.1)</div>
+            <div>Product: ZUNIVO — Global Social Communication Super App (Version 1.3.0)</div>
             <div>Tagline: One World. Every Connection.</div>
             <div>Creator &amp; Owner: DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS</div>
             <div>Android Package ID: <span className="font-mono">com.mobeendigitalsolutions.zunivo</span></div>
@@ -711,6 +790,15 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
             </p>
           </div>
         </div>
+      )}
+
+      {wallpaperScope && (
+        <WallpaperPickerModal
+          open
+          initialScope={wallpaperScope}
+          onClose={() => setWallpaperScope(null)}
+          onApplied={(msg) => setStatusMsg(msg)}
+        />
       )}
 
       <BrandFooter />

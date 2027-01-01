@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArchiveRestore,
   ArrowLeft,
   Ban,
+  Bell,
   BellOff,
   Check,
   CheckCheck,
   Copy,
   Download,
   Edit3,
+  Eraser,
+  EyeOff,
   FileText,
   Forward,
   Info,
@@ -16,9 +20,11 @@ import {
   Lock,
   MessageSquarePlus,
   Mic,
+  Palette,
   Paperclip,
   Phone,
   Pin,
+  PinOff,
   Reply,
   Search,
   Send,
@@ -26,14 +32,17 @@ import {
   Square,
   Star,
   Trash2,
+  User,
   Users,
   Video,
   X,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { callEdgeFunction, supabase } from '../lib/supabase';
 import { fetchPublicProfilesMap } from '../lib/identity';
+import { getWallpaperSurfaceStyle, resolveWallpaperPreset } from '../lib/wallpapers';
 import {
   computeSafetyNumber,
   decryptMessageText,
@@ -41,15 +50,30 @@ import {
   encryptChatBackup,
   encryptMessageText,
 } from '../lib/e2ee';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ReportModal } from '../components/ReportModal';
+import { WallpaperPickerModal } from '../components/WallpaperPickerModal';
 import { EmptyState, LoadingBlock, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
 import type { Conversation, FriendDirectoryUser, Message, PublicProfile } from '../types/database';
 
 type FilterTab = 'all' | 'groups' | 'requests' | 'archived' | 'starred';
 
+type PendingConfirm =
+  | { kind: 'delete_for_me'; msg: Message }
+  | { kind: 'delete_for_everyone'; msg: Message }
+  | { kind: 'clear_chat'; conv: Conversation }
+  | { kind: 'delete_chat'; conv: Conversation }
+  | { kind: 'block_peer'; peerId: string; peerUsername: string }
+  | null;
+
 export const ChatsPage: React.FC = () => {
   const { user, profile, e2eeKeys, deviceId } = useAuth();
+  const { resolved, appearance } = useTheme();
   const navigate = useNavigate();
+
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [starredConvIds, setStarredConvIds] = useState<Set<string>>(new Set());
+  const [starredMsgIds, setStarredMsgIds] = useState<Set<string>>(new Set());
   const [activeConvId, setActiveConvId] = useState<string | null>(() =>
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('c') : null,
   );
@@ -63,12 +87,14 @@ export const ChatsPage: React.FC = () => {
   const [composerText, setComposerText] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editingMsg, setEditingMsg] = useState<Message | null>(null);
+  const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
   const [recording, setRecording] = useState(false);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
 
   const [loadingConvs, setLoadingConvs] = useState(true);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'info' | 'success' | 'danger'; text: string } | null>(null);
 
   // Modals
   const [newChatOpen, setNewChatOpen] = useState(false);
@@ -80,15 +106,24 @@ export const ChatsPage: React.FC = () => {
   const [safetyModalOpen, setSafetyModalOpen] = useState(false);
   const [safetyNumber, setSafetyNumber] = useState<string | null>(null);
   const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm>(null);
+  const [reportTarget, setReportTarget] = useState<{ type: 'user' | 'message'; id: string; label: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const sharedKeyCacheRef = useRef<Record<string, CryptoKey>>({});
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const activeConv = useMemo(
     () => conversations.find((c) => c.id === activeConvId) ?? null,
     [conversations, activeConvId],
+  );
+
+  const myActiveParticipant = useMemo(
+    () => activeConv?.participants?.find((p) => p.user_id === user?.id) ?? null,
+    [activeConv, user?.id],
   );
 
   const loadConversations = useCallback(async () => {
@@ -97,10 +132,26 @@ export const ChatsPage: React.FC = () => {
       return;
     }
     setLoadingConvs(true);
-    const { data: partRows } = await supabase
-      .from('conversation_participants')
-      .select('conversation_id, role, status, is_muted, is_archived, is_pinned, unread_count')
-      .eq('user_id', user.id);
+    const [{ data: partRows }, { data: starRows }] = await Promise.all([
+      supabase
+        .from('conversation_participants')
+        .select('conversation_id, role, status, is_muted, is_archived, is_pinned, unread_count, cleared_at, deleted_at, chat_wallpaper')
+        .eq('user_id', user.id)
+        .is('deleted_at', null),
+      supabase
+        .from('starred_messages')
+        .select('message_id, messages(conversation_id)')
+        .eq('user_id', user.id),
+    ]);
+
+    const sMsgSet = new Set<string>();
+    const sConvSet = new Set<string>();
+    for (const row of (starRows ?? []) as unknown as Array<{ message_id: string; messages?: { conversation_id?: string } | null }>) {
+      sMsgSet.add(row.message_id);
+      if (row.messages?.conversation_id) sConvSet.add(row.messages.conversation_id);
+    }
+    setStarredMsgIds(sMsgSet);
+    setStarredConvIds(sConvSet);
 
     const convIds = (partRows ?? []).map((p) => p.conversation_id);
     if (convIds.length === 0) {
@@ -109,16 +160,17 @@ export const ChatsPage: React.FC = () => {
       return;
     }
 
-    const { data: convData } = await supabase
-      .from('conversations')
-      .select('*')
-      .in('id', convIds)
-      .order('last_message_at', { ascending: false });
-
-    const { data: allParts } = await supabase
-      .from('conversation_participants')
-      .select('conversation_id, user_id, role, status, is_muted, is_archived, is_pinned, unread_count')
-      .in('conversation_id', convIds);
+    const [{ data: convData }, { data: allParts }] = await Promise.all([
+      supabase
+        .from('conversations')
+        .select('*')
+        .in('id', convIds)
+        .order('last_message_at', { ascending: false }),
+      supabase
+        .from('conversation_participants')
+        .select('conversation_id, user_id, role, status, is_muted, is_archived, is_pinned, unread_count, cleared_at, deleted_at, chat_wallpaper')
+        .in('conversation_id', convIds),
+    ]);
 
     const profMap = await fetchPublicProfilesMap((allParts ?? []).map((p) => p.user_id));
 
@@ -134,9 +186,20 @@ export const ChatsPage: React.FC = () => {
           is_archived: p.is_archived,
           is_pinned: p.is_pinned,
           unread_count: p.unread_count,
+          cleared_at: p.cleared_at,
+          deleted_at: p.deleted_at,
+          chat_wallpaper: p.chat_wallpaper,
           profile: profMap[p.user_id],
         })),
     }));
+
+    // Sort pinned conversations first, then most recent activity
+    enriched.sort((a, b) => {
+      const aPinned = a.participants?.find((p) => p.user_id === user.id)?.is_pinned ? 1 : 0;
+      const bPinned = b.participants?.find((p) => p.user_id === user.id)?.is_pinned ? 1 : 0;
+      if (aPinned !== bPinned) return bPinned - aPinned;
+      return Date.parse(b.last_message_at) - Date.parse(a.last_message_at);
+    });
 
     setConversations(enriched);
     setLoadingConvs(false);
@@ -145,6 +208,20 @@ export const ChatsPage: React.FC = () => {
   useEffect(() => {
     loadConversations();
   }, [loadConversations]);
+
+  // Realtime conversation list updates
+  useEffect(() => {
+    if (!user?.id) return;
+    const ch = supabase
+      .channel(`conv-list:${user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversation_participants', filter: `user_id=eq.${user.id}` }, () => {
+        loadConversations();
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [user?.id, loadConversations]);
 
   // Resolve E2EE shared key for direct chats
   const resolveConversationKey = useCallback(
@@ -180,19 +257,27 @@ export const ChatsPage: React.FC = () => {
   const loadMessages = useCallback(async () => {
     if (!activeConv || !user?.id) return;
     setLoadingMsgs(true);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('messages')
       .select('*, reactions:message_reactions(id,user_id,emoji), receipts:message_receipts(user_id,delivered_at,read_at)')
       .eq('conversation_id', activeConv.id)
       .order('created_at', { ascending: true })
-      .limit(150);
+      .limit(200);
 
-    const rawList = (data ?? []) as unknown as Array<Message & { receipts?: Array<{ user_id: string; read_at: string | null }> }>;
+    if (error) {
+      setFeedback({ type: 'danger', text: `Failed to load messages: ${error.message}` });
+      setLoadingMsgs(false);
+      return;
+    }
+
+    const rawList = ((data ?? []) as unknown as Message[]).filter(
+      (m) => !(m.deleted_for_users ?? []).includes(user.id),
+    );
     const senderMap = await fetchPublicProfilesMap(rawList.map((m) => m.sender_id));
     const list = rawList.map((m) => ({ ...m, sender: senderMap[m.sender_id] as unknown as Message['sender'] }));
     setMessages(list);
 
-    // Clear own unread count and upsert read receipts for incoming messages
+    // Clear own unread count and record real read receipts
     await supabase
       .from('conversation_participants')
       .update({ unread_count: 0, last_read_at: new Date().toISOString() })
@@ -228,6 +313,8 @@ export const ChatsPage: React.FC = () => {
         }
       }
       setDecryptedMap(dec);
+    } else {
+      setDecryptedMap({});
     }
     setLoadingMsgs(false);
   }, [activeConv, user?.id, profile?.read_receipts_enabled, resolveConversationKey, e2eeKeys]);
@@ -236,7 +323,7 @@ export const ChatsPage: React.FC = () => {
     loadMessages();
   }, [loadMessages]);
 
-  // Realtime messages + typing broadcast
+  // Realtime messages + receipts + typing broadcast
   useEffect(() => {
     if (!activeConvId || !user?.id) return;
     const ch = supabase
@@ -271,17 +358,30 @@ export const ChatsPage: React.FC = () => {
     });
   };
 
+  const getReadableMessageText = useCallback(
+    (m: Message): string => {
+      if (m.deleted_for_everyone_at) return 'This message was deleted';
+      if (m.is_e2ee) return decryptedMap[m.id] ?? '[Encrypted message]';
+      return m.body ?? '';
+    },
+    [decryptedMap],
+  );
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConv || !user?.id || !composerText.trim()) return;
     const text = composerText.trim();
 
     if (editingMsg) {
-      await supabase
+      const { error: editErr } = await supabase
         .from('messages')
         .update({ body: text, is_edited: true, edited_at: new Date().toISOString() })
         .eq('id', editingMsg.id)
         .eq('sender_id', user.id);
+      if (editErr) {
+        setFeedback({ type: 'danger', text: `Edit failed: ${editErr.message}` });
+        return;
+      }
       setEditingMsg(null);
       setComposerText('');
       loadMessages();
@@ -309,12 +409,11 @@ export const ChatsPage: React.FC = () => {
 
     const { error } = await supabase.from('messages').insert(payload);
     if (error) {
-      setFeedback(`Send failed: ${error.message}`);
+      setFeedback({ type: 'danger', text: `Send failed: ${error.message}` });
       return;
     }
 
     await supabase.from('conversations').update({ last_message_at: new Date().toISOString() }).eq('id', activeConv.id);
-    // Notify conversation peers (creates Realtime in-app notification + dispatches FCM push if configured)
     const peers = (activeConv.participants ?? []).filter((p) => p.user_id !== user.id && !p.is_muted);
     for (const peer of peers.slice(0, 10)) {
       void callEdgeFunction(
@@ -324,14 +423,52 @@ export const ChatsPage: React.FC = () => {
           category: 'message',
           title: profile?.display_name ?? 'New ZUNIVO Message',
           body: activeConv.is_e2ee_enabled ? 'New encrypted message' : text.slice(0, 120),
-          deepLink: '/chats',
+          deepLink: `/chats?c=${activeConv.id}`,
         },
         true,
       );
     }
     setComposerText('');
     setReplyTo(null);
-    loadMessages();
+    await loadMessages();
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const handleForwardToConversation = async (targetConv: Conversation) => {
+    if (!forwardMsg || !user?.id) return;
+    setActionBusy(true);
+    const plain = getReadableMessageText(forwardMsg);
+    const { key } = await resolveConversationKey(targetConv);
+
+    let payload: Record<string, unknown> = {
+      conversation_id: targetConv.id,
+      sender_id: user.id,
+      sender_device_id: deviceId,
+      message_type: forwardMsg.message_type,
+      forwarded_from_id: forwardMsg.id,
+      media_url: forwardMsg.media_url,
+      media_mime_type: forwardMsg.media_mime_type,
+      media_size_bytes: forwardMsg.media_size_bytes,
+      media_filename: forwardMsg.media_filename,
+    };
+
+    if (forwardMsg.message_type === 'text' && key && targetConv.is_e2ee_enabled) {
+      const enc = await encryptMessageText(plain, key);
+      payload = { ...payload, is_e2ee: true, ciphertext: enc.ciphertext, iv: enc.iv, body: null };
+    } else {
+      payload = { ...payload, is_e2ee: false, body: plain };
+    }
+
+    const { error } = await supabase.from('messages').insert(payload);
+    setActionBusy(false);
+    if (error) {
+      setFeedback({ type: 'danger', text: `Forward failed: ${error.message}` });
+      return;
+    }
+    await supabase.from('conversations').update({ last_message_at: new Date().toISOString() }).eq('id', targetConv.id);
+    setForwardMsg(null);
+    setFeedback({ type: 'success', text: `Message forwarded to ${getConvLabel(targetConv)}.` });
+    if (targetConv.id === activeConvId) loadMessages();
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -340,7 +477,7 @@ export const ChatsPage: React.FC = () => {
     const path = `${user.id}/${activeConv.id}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const { error: upErr } = await supabase.storage.from('chat-media').upload(path, file);
     if (upErr) {
-      setFeedback(`Upload failed: ${upErr.message}`);
+      setFeedback({ type: 'danger', text: `Upload failed: ${upErr.message}` });
       return;
     }
     const { data: signed } = await supabase.storage.from('chat-media').createSignedUrl(path, 60 * 60 * 24 * 7);
@@ -350,7 +487,7 @@ export const ChatsPage: React.FC = () => {
         ? 'video'
         : 'document';
 
-    await supabase.from('messages').insert({
+    const { error: insErr } = await supabase.from('messages').insert({
       conversation_id: activeConv.id,
       sender_id: user.id,
       message_type: msgType,
@@ -360,7 +497,12 @@ export const ChatsPage: React.FC = () => {
       media_size_bytes: file.size,
       media_filename: file.name,
     });
-    loadMessages();
+    if (insErr) {
+      setFeedback({ type: 'danger', text: `Attachment send failed: ${insErr.message}` });
+    } else {
+      await supabase.from('conversations').update({ last_message_at: new Date().toISOString() }).eq('id', activeConv.id);
+      loadMessages();
+    }
     e.target.value = '';
   };
 
@@ -393,13 +535,15 @@ export const ChatsPage: React.FC = () => {
             media_size_bytes: blob.size,
           });
           loadMessages();
+        } else {
+          setFeedback({ type: 'danger', text: `Voice upload failed: ${upErr.message}` });
         }
       };
       mediaRecorderRef.current = mr;
       mr.start();
       setRecording(true);
     } catch {
-      setFeedback('Microphone permission denied or unavailable on this device.');
+      setFeedback({ type: 'danger', text: 'Microphone permission denied or unavailable on this device.' });
     }
   };
 
@@ -409,36 +553,99 @@ export const ChatsPage: React.FC = () => {
     loadMessages();
   };
 
-  const handleDeleteForEveryone = async (msg: Message) => {
-    if (!user?.id || msg.sender_id !== user.id) return;
-    const ageMinutes = (Date.now() - new Date(msg.created_at).getTime()) / 60000;
-    if (ageMinutes > 60) {
-      setFeedback('Delete for everyone is limited to 60 minutes after sending. You can still delete for yourself.');
-      return;
-    }
-    await supabase
-      .from('messages')
-      .update({ deleted_for_everyone_at: new Date().toISOString(), body: null, ciphertext: null, media_url: null })
-      .eq('id', msg.id);
-    loadMessages();
-  };
-
-  const handleDeleteForMe = async (msg: Message) => {
-    if (!user?.id) return;
-    const nextDeleted = Array.from(new Set([...(msg.deleted_for_users ?? []), user.id]));
-    await supabase.from('messages').update({ deleted_for_users: nextDeleted }).eq('id', msg.id);
-    loadMessages();
-  };
-
   const handleStarMessage = async (msgId: string) => {
     if (!user?.id) return;
-    await supabase.from('starred_messages').upsert({ user_id: user.id, message_id: msgId });
-    setFeedback('Message starred.');
+    if (starredMsgIds.has(msgId)) {
+      await supabase.from('starred_messages').delete().eq('user_id', user.id).eq('message_id', msgId);
+      setFeedback({ type: 'info', text: 'Removed star from message.' });
+    } else {
+      await supabase.from('starred_messages').upsert({ user_id: user.id, message_id: msgId });
+      setFeedback({ type: 'success', text: 'Message starred.' });
+    }
+    loadConversations();
   };
 
   const handlePinMessage = async (msg: Message) => {
     await supabase.from('messages').update({ is_pinned: !msg.is_pinned }).eq('id', msg.id);
     loadMessages();
+  };
+
+  const handleToggleConvPref = async (
+    conv: Conversation,
+    patch: { p_is_muted?: boolean; p_is_archived?: boolean; p_is_pinned?: boolean },
+    successText: string,
+    closeIfArchived = false,
+  ) => {
+    const { error } = await supabase.rpc('update_conversation_preferences', {
+      p_conversation_id: conv.id,
+      ...patch,
+    });
+    if (error) {
+      setFeedback({ type: 'danger', text: error.message });
+      return;
+    }
+    setFeedback({ type: 'success', text: successText });
+    if (closeIfArchived) {
+      setActiveConvId(null);
+      setShowInfo(false);
+    }
+    await loadConversations();
+  };
+
+  const executePendingConfirm = async () => {
+    if (!pendingConfirm) return;
+    setActionBusy(true);
+    setFeedback(null);
+
+    try {
+      if (pendingConfirm.kind === 'delete_for_me') {
+        const { error } = await supabase.rpc('delete_message_for_me', { p_message_id: pendingConfirm.msg.id });
+        if (error) setFeedback({ type: 'danger', text: error.message });
+        else {
+          setFeedback({ type: 'success', text: 'Message deleted for you only.' });
+          await loadMessages();
+        }
+      } else if (pendingConfirm.kind === 'delete_for_everyone') {
+        const { error } = await supabase.rpc('delete_message_for_everyone', { p_message_id: pendingConfirm.msg.id });
+        if (error) setFeedback({ type: 'danger', text: error.message });
+        else {
+          setFeedback({ type: 'success', text: 'Message deleted for everyone in this conversation.' });
+          await loadMessages();
+        }
+      } else if (pendingConfirm.kind === 'clear_chat') {
+        const { error } = await supabase.rpc('clear_conversation_history', { p_conversation_id: pendingConfirm.conv.id });
+        if (error) setFeedback({ type: 'danger', text: error.message });
+        else {
+          setFeedback({ type: 'success', text: 'Chat history cleared for your account. Block status is unchanged.' });
+          await loadMessages();
+          await loadConversations();
+        }
+      } else if (pendingConfirm.kind === 'delete_chat') {
+        const { error } = await supabase.rpc('delete_conversation_for_me', { p_conversation_id: pendingConfirm.conv.id });
+        if (error) setFeedback({ type: 'danger', text: error.message });
+        else {
+          setFeedback({ type: 'success', text: 'Conversation deleted from your list. Block status is unchanged.' });
+          setActiveConvId(null);
+          setShowInfo(false);
+          setMessages([]);
+          await loadConversations();
+        }
+      } else if (pendingConfirm.kind === 'block_peer') {
+        const { error } = await supabase.rpc('block_user', { p_target_id: pendingConfirm.peerId, p_reason: 'blocked_from_chat' });
+        if (error) setFeedback({ type: 'danger', text: error.message });
+        else {
+          setFeedback({
+            type: 'success',
+            text: `Blocked @${pendingConfirm.peerUsername}. New messages & calls are disabled server-side. Existing chat history was not deleted.`,
+          });
+          setShowInfo(false);
+          await loadConversations();
+        }
+      }
+    } finally {
+      setActionBusy(false);
+      setPendingConfirm(null);
+    }
   };
 
   const handleSearchUsers = async (q: string) => {
@@ -458,13 +665,11 @@ export const ChatsPage: React.FC = () => {
     if (!user?.id || selectedMembers.length === 0) return;
     const isGroup = newChatMode === 'group' || selectedMembers.length > 1;
 
-    // For 1:1 Direct Chats: ALWAYS use server-side start_direct_conversation RPC
-    // (enforces blocks, message_privacy, message-request inbox, and DM deduplication)
     if (!isGroup) {
       const target = selectedMembers[0];
       const { data, error } = await supabase.rpc('start_direct_conversation', { p_target_id: target.id });
       if (error || !data) {
-        setFeedback(error?.message ?? 'Could not start direct conversation.');
+        setFeedback({ type: 'danger', text: error?.message ?? 'Could not start direct conversation.' });
         return;
       }
       const res = data as { conversation_id: string; existing?: boolean; target_status?: string };
@@ -475,7 +680,7 @@ export const ChatsPage: React.FC = () => {
       await loadConversations();
       setActiveConvId(res.conversation_id);
       if (res.target_status === 'request') {
-        setFeedback('Direct chat opened — delivered to recipient Message Requests per their privacy settings.');
+        setFeedback({ type: 'info', text: 'Direct chat opened — delivered to recipient Message Requests per their privacy settings.' });
       }
       return;
     }
@@ -492,7 +697,7 @@ export const ChatsPage: React.FC = () => {
       .single();
 
     if (error || !conv) {
-      setFeedback(error?.message ?? 'Could not create group conversation.');
+      setFeedback({ type: 'danger', text: error?.message ?? 'Could not create group conversation.' });
       return;
     }
 
@@ -502,7 +707,7 @@ export const ChatsPage: React.FC = () => {
     ];
     const { error: partErr } = await supabase.from('conversation_participants').insert(rows);
     if (partErr) {
-      setFeedback(partErr.message);
+      setFeedback({ type: 'danger', text: partErr.message });
       return;
     }
 
@@ -515,7 +720,7 @@ export const ChatsPage: React.FC = () => {
 
   const handleEncryptedBackup = async () => {
     if (!user?.id || backupPassphrase.length < 8) {
-      setFeedback('Enter an 8+ character backup passphrase for AES-256-GCM encryption.');
+      setFeedback({ type: 'danger', text: 'Enter an 8+ character backup passphrase for AES-256-GCM encryption.' });
       return;
     }
     const payload = JSON.stringify({ exportedAt: new Date().toISOString(), conversationId: activeConvId, messages });
@@ -533,7 +738,7 @@ export const ChatsPage: React.FC = () => {
       message_count: messages.length,
       size_bytes: blob.size,
     });
-    setFeedback('Encrypted chat backup downloaded (PBKDF2-SHA-256 + AES-256-GCM).');
+    setFeedback({ type: 'success', text: 'Encrypted chat backup downloaded (PBKDF2-SHA-256 + AES-256-GCM).' });
     setBackupPassphrase('');
   };
 
@@ -545,15 +750,36 @@ export const ChatsPage: React.FC = () => {
 
   const filteredConversations = conversations.filter((c) => {
     const me = c.participants?.find((p) => p.user_id === user?.id);
+    if (me?.deleted_at) return false;
     if (filterTab === 'groups' && c.type !== 'group') return false;
     if (filterTab === 'requests' && me?.status !== 'request') return false;
     if (filterTab === 'archived' && !me?.is_archived) return false;
+    if (filterTab === 'starred' && !starredConvIds.has(c.id)) return false;
     if (filterTab === 'all' && me?.is_archived) return false;
     if (searchQuery.trim()) {
-      return getConvLabel(c).toLowerCase().includes(searchQuery.toLowerCase());
+      const other = c.participants?.find((p) => p.user_id !== user?.id)?.profile;
+      const q = searchQuery.toLowerCase();
+      return (
+        getConvLabel(c).toLowerCase().includes(q) ||
+        (other?.username ?? '').toLowerCase().includes(q) ||
+        (other?.zunivo_uid ?? '').toLowerCase().includes(q)
+      );
     }
     return true;
   });
+
+  const activeWallpaperId = myActiveParticipant?.chat_wallpaper || appearance.chatWallpaper;
+  const activeWallpaperStyle = getWallpaperSurfaceStyle(
+    activeWallpaperId,
+    resolved,
+    appearance.chatWallpaperOpacity,
+  );
+
+  const messageById = useMemo(() => {
+    const map: Record<string, Message> = {};
+    for (const m of messages) map[m.id] = m;
+    return map;
+  }, [messages]);
 
   if (!user) {
     return (
@@ -565,6 +791,47 @@ export const ChatsPage: React.FC = () => {
       </div>
     );
   }
+
+  const confirmDialogConfig = (() => {
+    if (!pendingConfirm) return null;
+    switch (pendingConfirm.kind) {
+      case 'delete_for_me':
+        return {
+          title: 'Delete message for yourself?',
+          description: 'This removes the message from your view only. Other participants will still see their copy.',
+          confirmLabel: 'Delete for Me',
+          danger: true,
+        };
+      case 'delete_for_everyone':
+        return {
+          title: 'Delete message for everyone?',
+          description: 'This permanently clears the message text, ciphertext, attachments, and reactions for all participants (available within 60 minutes of sending).',
+          confirmLabel: 'Delete for Everyone',
+          danger: true,
+        };
+      case 'clear_chat':
+        return {
+          title: `Clear chat history with ${getConvLabel(pendingConfirm.conv)}?`,
+          description: 'All messages sent up to now will be permanently hidden for your account. Other participants keep their copy, and your block list is unaffected.',
+          confirmLabel: 'Clear History',
+          danger: true,
+        };
+      case 'delete_chat':
+        return {
+          title: `Delete conversation with ${getConvLabel(pendingConfirm.conv)}?`,
+          description: 'This clears history and removes the conversation from your chat list. Deleting a conversation does NOT block or unblock the user.',
+          confirmLabel: 'Delete Conversation',
+          danger: true,
+        };
+      case 'block_peer':
+        return {
+          title: `Block @${pendingConfirm.peerUsername}?`,
+          description: 'Blocked users cannot send messages, share media, call you, or send friend requests. Blocking does NOT delete your existing chat history.',
+          confirmLabel: 'Confirm Block',
+          danger: true,
+        };
+    }
+  })();
 
   return (
     <div className={`z-chat-layout ${showInfo && activeConv ? 'with-info' : ''}`}>
@@ -581,30 +848,41 @@ export const ChatsPage: React.FC = () => {
       >
         <div style={{ padding: 12, borderBottom: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <h2 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700 }}>Messages</h2>
-            <button type="button" className="z-btn z-btn-primary z-btn-sm" onClick={() => setNewChatOpen(true)}>
-              <MessageSquarePlus size={15} /> New Chat
-            </button>
+            <h2 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 800 }}>Messages</h2>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button
+                type="button"
+                className="z-btn-icon"
+                onClick={() => setWallpaperOpen(true)}
+                title="Chat Wallpapers & Themes"
+                aria-label="Chat wallpapers"
+              >
+                <Palette size={17} />
+              </button>
+              <button type="button" className="z-btn z-btn-primary z-btn-sm" onClick={() => setNewChatOpen(true)}>
+                <MessageSquarePlus size={15} /> New Chat
+              </button>
+            </div>
           </div>
           <div style={{ position: 'relative' }}>
             <Search size={15} style={{ position: 'absolute', left: 10, top: 11, color: 'var(--text-muted)' }} />
             <input
               type="search"
               className="z-input"
-              placeholder="Search conversations..."
+              placeholder="Search conversations or @username..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               style={{ paddingLeft: 32 }}
             />
           </div>
-          <div className="z-hscroll">
+          <div className="z-hscroll" style={{ gap: 6 }}>
             {(['all', 'groups', 'requests', 'archived', 'starred'] as FilterTab[]).map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setFilterTab(t)}
                 className={`z-pill ${filterTab === t ? 'info' : ''}`}
-                style={{ textTransform: 'capitalize' }}
+                style={{ textTransform: 'capitalize', cursor: 'pointer' }}
               >
                 {t}
               </button>
@@ -617,7 +895,7 @@ export const ChatsPage: React.FC = () => {
             <LoadingBlock rows={3} />
           ) : filteredConversations.length === 0 ? (
             <EmptyState
-              title="No conversations yet"
+              title={filterTab === 'archived' ? 'No archived chats' : filterTab === 'starred' ? 'No starred conversations' : 'No conversations yet'}
               description="Start an end-to-end encrypted 1:1 chat or create a group with verified ZUNIVO users."
               action={
                 <button type="button" className="z-btn z-btn-primary z-btn-sm" onClick={() => setNewChatOpen(true)}>
@@ -628,6 +906,7 @@ export const ChatsPage: React.FC = () => {
           ) : (
             filteredConversations.map((c) => {
               const label = getConvLabel(c);
+              const me = c.participants?.find((p) => p.user_id === user.id);
               const other = c.participants?.find((p) => p.user_id !== user.id)?.profile;
               const isSelected = c.id === activeConvId;
               return (
@@ -643,7 +922,7 @@ export const ChatsPage: React.FC = () => {
                     borderRadius: 'var(--radius-md)',
                     textAlign: 'left',
                     background: isSelected ? 'rgba(59,130,246,0.14)' : 'transparent',
-                    border: isSelected ? '1px solid rgba(59,130,246,0.3)' : '1px solid transparent',
+                    border: isSelected ? '1px solid rgba(59,130,246,0.32)' : '1px solid transparent',
                     width: '100%',
                     minWidth: 0,
                   }}
@@ -651,11 +930,20 @@ export const ChatsPage: React.FC = () => {
                   <UserAvatar name={label} src={other?.avatar_url} size={42} online={other?.is_online} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <span className="truncate" style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{label}</span>
-                      {c.is_e2ee_enabled && <Lock size={12} style={{ color: 'var(--status-success)', flexShrink: 0 }} />}
+                      <span className="truncate" style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>{label}</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        {me?.is_pinned && <Pin size={11} style={{ color: 'var(--brand-cobalt-bright)' }} />}
+                        {me?.is_muted && <BellOff size={11} style={{ color: 'var(--text-muted)' }} />}
+                        {c.is_e2ee_enabled && <Lock size={11} style={{ color: 'var(--status-success)' }} />}
+                      </span>
                     </div>
-                    <div className="truncate" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                      {c.type === 'group' ? `${c.participants?.length ?? 1} members` : `@${other?.username ?? 'member'}`}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                      <span className="truncate" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                        {c.type === 'group' ? `${c.participants?.length ?? 1} members` : `@${other?.username ?? 'member'}`}
+                      </span>
+                      {(me?.unread_count ?? 0) > 0 && (
+                        <span className="z-unread-badge">{me!.unread_count > 99 ? '99+' : me!.unread_count}</span>
+                      )}
                     </div>
                   </div>
                 </button>
@@ -677,12 +965,19 @@ export const ChatsPage: React.FC = () => {
         }}
       >
         {!activeConv ? (
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-            <EmptyState
-              icon={<Lock size={34} />}
-              title="Select a conversation"
-              description="Direct chats use WebCrypto ECDH P-256 + AES-256-GCM encryption with verifiable per-device Safety Numbers."
-            />
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, ...getWallpaperSurfaceStyle(appearance.chatWallpaper, resolved, appearance.chatWallpaperOpacity) }}>
+            <div className="z-card" style={{ background: 'var(--bg-glass)', backdropFilter: 'blur(16px)', maxWidth: 420 }}>
+              <EmptyState
+                icon={<Lock size={34} />}
+                title="Select a conversation"
+                description="Direct chats use WebCrypto ECDH P-256 + AES-256-GCM encryption with customizable chat wallpapers and full thread controls."
+                action={
+                  <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => setWallpaperOpen(true)}>
+                    <Palette size={14} /> Customize Chat Wallpapers
+                  </button>
+                }
+              />
+            </div>
           </div>
         ) : (
           <>
@@ -695,18 +990,22 @@ export const ChatsPage: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: 8,
+                background: 'var(--bg-surface)',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 <button
                   type="button"
                   className="z-btn-icon"
-                  onClick={() => setActiveConvId(null)}
+                  onClick={() => { setActiveConvId(null); setShowInfo(false); }}
                   aria-label="Back to chats"
                 >
                   <ArrowLeft size={18} />
                 </button>
-                <UserAvatar name={getConvLabel(activeConv)} size={36} />
+                {(() => {
+                  const peer = activeConv.participants?.find((p) => p.user_id !== user.id)?.profile;
+                  return <UserAvatar name={getConvLabel(activeConv)} src={peer?.avatar_url} size={36} online={peer?.is_online} />;
+                })()}
                 <div style={{ minWidth: 0 }}>
                   <div className="truncate" style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
                     {getConvLabel(activeConv)}
@@ -721,25 +1020,28 @@ export const ChatsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                <button type="button" className="z-btn-icon" onClick={() => setWallpaperOpen(true)} title="Chat Wallpaper" aria-label="Change chat wallpaper">
+                  <Palette size={17} />
+                </button>
                 <button type="button" className="z-btn-icon" onClick={() => setSafetyModalOpen(true)} title="Verify E2EE Safety Number" aria-label="Verify encryption">
                   <KeyRound size={17} />
                 </button>
-                <button type="button" className="z-btn-icon" onClick={() => setShowInfo((v) => !v)} title="Conversation info" aria-label="Conversation info">
+                <button type="button" className="z-btn-icon" onClick={() => setShowInfo((v) => !v)} title="Conversation info & controls" aria-label="Conversation info">
                   <Info size={17} />
                 </button>
               </div>
             </div>
 
             {feedback && (
-              <div className="z-alert info" style={{ margin: 8, padding: '8px 12px', fontSize: 'var(--text-xs)' }}>
-                <span style={{ flex: 1 }}>{feedback}</span>
+              <div className={`z-alert ${feedback.type}`} style={{ margin: 8, padding: '8px 12px', fontSize: 'var(--text-xs)' }}>
+                <span style={{ flex: 1 }}>{feedback.text}</span>
                 <button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss"><X size={14} /></button>
               </div>
             )}
 
             {/* In-chat Search */}
-            <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', gap: 8, background: 'var(--bg-surface)' }}>
               <Search size={14} style={{ color: 'var(--text-muted)' }} />
               <input
                 type="search"
@@ -748,81 +1050,125 @@ export const ChatsPage: React.FC = () => {
                 placeholder="Search in conversation..."
                 style={{ flex: 1, background: 'transparent', border: 'none', fontSize: 'var(--text-xs)' }}
               />
+              {msgSearch && (
+                <button type="button" onClick={() => setMsgSearch('')} aria-label="Clear search" style={{ color: 'var(--text-muted)' }}>
+                  <X size={13} />
+                </button>
+              )}
             </div>
 
-            {/* Messages Scroll View */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* Messages Scroll View with Custom / Per-Chat Wallpaper */}
+            <div
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                padding: 14,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                backgroundColor: 'var(--bg-canvas)',
+                ...activeWallpaperStyle,
+              }}
+            >
               {loadingMsgs ? (
                 <LoadingBlock rows={2} />
               ) : messages.length === 0 ? (
-                <EmptyState
-                  icon={<Lock size={28} />}
-                  title="Conversation ready"
-                  description="Send your first encrypted text, voice note, image, video, or PDF document."
-                />
+                <div className="z-card" style={{ margin: 'auto', background: 'var(--bg-glass)', backdropFilter: 'blur(14px)', maxWidth: 380 }}>
+                  <EmptyState
+                    icon={<Lock size={28} />}
+                    title="Conversation ready"
+                    description="Send your first encrypted text, voice note, image, video, or PDF document."
+                  />
+                </div>
               ) : (
                 messages
                   .filter((m) => {
                     if (!msgSearch.trim()) return true;
-                    const text = m.is_e2ee ? decryptedMap[m.id] ?? '' : m.body ?? '';
-                    return text.toLowerCase().includes(msgSearch.toLowerCase());
+                    return getReadableMessageText(m).toLowerCase().includes(msgSearch.toLowerCase());
                   })
                   .map((m) => {
                     const isMine = m.sender_id === user.id;
-                    const text = m.deleted_for_everyone_at
-                      ? 'This message was deleted'
-                      : m.is_e2ee
-                        ? decryptedMap[m.id] ?? '[Encrypted message]'
-                        : m.body ?? '';
+                    const text = getReadableMessageText(m);
+                    const repliedMsg = m.reply_to_id ? messageById[m.reply_to_id] : null;
+                    const isReadByPeer = Boolean(m.receipts?.some((r) => r.user_id !== user.id && r.read_at));
+                    const canDeleteForEveryone =
+                      isMine && !m.deleted_for_everyone_at && Date.now() - new Date(m.created_at).getTime() <= 60 * 60 * 1000;
 
                     return (
                       <div
                         key={m.id}
                         style={{
                           alignSelf: isMine ? 'flex-end' : 'flex-start',
-                          maxWidth: 'min(82%, 520px)',
+                          maxWidth: 'min(84%, 520px)',
                           minWidth: 0,
                         }}
                       >
                         <div
                           style={{
                             padding: '10px 13px',
-                            borderRadius: 16,
+                            borderRadius: isMine ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
                             background: isMine ? 'var(--bubble-own)' : 'var(--bubble-peer)',
                             color: isMine ? 'var(--bubble-own-text)' : 'var(--bubble-peer-text)',
                             border: m.is_pinned ? '1px solid var(--status-warning)' : '1px solid var(--border-subtle)',
+                            boxShadow: 'var(--shadow-sm)',
                           }}
                         >
                           {m.is_pinned && (
-                            <div style={{ fontSize: 10, opacity: 0.8, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <div style={{ fontSize: 10, opacity: 0.85, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
                               <Pin size={10} /> Pinned
                             </div>
                           )}
+                          {m.forwarded_from_id && !m.deleted_for_everyone_at && (
+                            <div style={{ fontSize: 10, opacity: 0.78, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4, fontStyle: 'italic' }}>
+                              <Forward size={10} /> Forwarded
+                            </div>
+                          )}
+                          {repliedMsg && !m.deleted_for_everyone_at && (
+                            <div
+                              style={{
+                                padding: '5px 8px',
+                                marginBottom: 6,
+                                borderRadius: 8,
+                                borderLeft: '3px solid var(--brand-cobalt-bright)',
+                                background: 'rgba(0,0,0,0.16)',
+                                fontSize: 11,
+                                opacity: 0.9,
+                              }}
+                              className="truncate"
+                            >
+                              {getReadableMessageText(repliedMsg)}
+                            </div>
+                          )}
 
-                          {m.message_type === 'image' && m.media_url && (
+                          {!m.deleted_for_everyone_at && m.message_type === 'image' && m.media_url && (
                             <img src={m.media_url} alt={m.media_filename ?? 'Image'} style={{ borderRadius: 10, marginBottom: 6, maxHeight: 260 }} />
                           )}
-                          {m.message_type === 'video' && m.media_url && (
+                          {!m.deleted_for_everyone_at && m.message_type === 'video' && m.media_url && (
                             <video src={m.media_url} controls style={{ borderRadius: 10, marginBottom: 6, maxHeight: 260, width: '100%' }} />
                           )}
-                          {m.message_type === 'voice' && m.media_url && (
+                          {!m.deleted_for_everyone_at && m.message_type === 'voice' && m.media_url && (
                             <audio src={m.media_url} controls style={{ width: '100%', maxWidth: 260, marginBottom: 4 }} />
                           )}
-                          {m.message_type === 'document' && m.media_url && (
+                          {!m.deleted_for_everyone_at && m.message_type === 'document' && m.media_url && (
                             <a href={m.media_url} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 8, textDecoration: 'underline', marginBottom: 4 }}>
                               <FileText size={16} /> {m.media_filename ?? 'Document'}
                             </a>
                           )}
 
-                          <div className="break-words" style={{ fontSize: 'var(--text-sm)', fontStyle: m.deleted_for_everyone_at ? 'italic' : 'normal' }}>
+                          <div className="break-words" style={{ fontSize: 'var(--text-sm)', fontStyle: m.deleted_for_everyone_at ? 'italic' : 'normal', opacity: m.deleted_for_everyone_at ? 0.78 : 1 }}>
                             {text}
                           </div>
 
-                          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginTop: 4, fontSize: 10.5, opacity: 0.78 }}>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 5, marginTop: 4, fontSize: 10.5, opacity: 0.8 }}>
+                            {starredMsgIds.has(m.id) && <Star size={10} style={{ color: 'var(--status-warning)' }} />}
                             {m.is_e2ee && <Lock size={10} />}
                             {m.is_edited && <span>edited</span>}
                             <span>{new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                            {isMine && (profile?.read_receipts_enabled ? <CheckCheck size={12} /> : <Check size={12} />)}
+                            {isMine && (
+                              isReadByPeer
+                                ? <CheckCheck size={13} style={{ color: '#38bdf8' }} aria-label="Read" />
+                                : <Check size={12} aria-label="Sent" />
+                            )}
                           </div>
                         </div>
 
@@ -835,35 +1181,55 @@ export const ChatsPage: React.FC = () => {
                           </div>
                         )}
 
-                        {/* Quick Message Actions */}
-                        {!m.deleted_for_everyone_at && (
-                          <div style={{ display: 'flex', gap: 4, marginTop: 3, flexWrap: 'wrap', opacity: 0.8 }}>
-                            <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => setReplyTo(m)} title="Reply"><Reply size={12} /></button>
-                            <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleReact(m.id, '👍')} title="React">👍</button>
-                            <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleReact(m.id, '❤️')} title="Love">❤️</button>
-                            <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => navigator.clipboard?.writeText(text)} title="Copy"><Copy size={12} /></button>
-                            <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handlePinMessage(m)} title="Pin"><Pin size={12} /></button>
-                            <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleStarMessage(m.id)} title="Star"><Star size={12} /></button>
-                            {isMine && (
-                              <>
+                        {/* Message Actions Bar */}
+                        <div style={{ display: 'flex', gap: 3, marginTop: 3, flexWrap: 'wrap', opacity: 0.88 }}>
+                          {!m.deleted_for_everyone_at && (
+                            <>
+                              <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => setReplyTo(m)} title="Reply"><Reply size={12} /></button>
+                              <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => setForwardMsg(m)} title="Forward message"><Forward size={12} /></button>
+                              <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleReact(m.id, '👍')} title="React">👍</button>
+                              <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleReact(m.id, '❤️')} title="Love">❤️</button>
+                              <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => { navigator.clipboard?.writeText(text); setFeedback({ type: 'info', text: 'Copied to clipboard.' }); }} title="Copy"><Copy size={12} /></button>
+                              <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handlePinMessage(m)} title={m.is_pinned ? 'Unpin' : 'Pin'}><Pin size={12} /></button>
+                              <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleStarMessage(m.id)} title={starredMsgIds.has(m.id) ? 'Unstar' : 'Star'}><Star size={12} /></button>
+                              {isMine && !m.is_e2ee && (
                                 <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => { setEditingMsg(m); setComposerText(text); }} title="Edit"><Edit3 size={12} /></button>
-                                <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleDeleteForEveryone(m)} title="Delete for everyone"><Trash2 size={12} /></button>
-                              </>
-                            )}
-                            <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleDeleteForMe(m)} title="Hide for me"><Forward size={12} /></button>
-                          </div>
-                        )}
+                              )}
+                              {canDeleteForEveryone && (
+                                <button
+                                  type="button"
+                                  className="z-btn-ghost"
+                                  style={{ fontSize: 11, padding: '2px 5px', color: 'var(--status-danger)' }}
+                                  onClick={() => setPendingConfirm({ kind: 'delete_for_everyone', msg: m })}
+                                  title="Delete for everyone"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="z-btn-ghost"
+                            style={{ fontSize: 11, padding: '2px 5px' }}
+                            onClick={() => setPendingConfirm({ kind: 'delete_for_me', msg: m })}
+                            title="Delete for me"
+                          >
+                            <EyeOff size={12} />
+                          </button>
+                        </div>
                       </div>
                     );
                   })
               )}
+              <div ref={messagesEndRef} />
             </div>
 
             {/* Reply / Edit indicator */}
             {(replyTo || editingMsg) && (
               <div style={{ padding: '6px 12px', background: 'var(--bg-elevated)', borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--text-xs)' }}>
                 <span className="truncate">
-                  {editingMsg ? 'Editing message' : `Replying to: ${replyTo?.body ?? 'Encrypted message'}`}
+                  {editingMsg ? 'Editing message' : `Replying to: ${getReadableMessageText(replyTo!)}`}
                 </span>
                 <button type="button" onClick={() => { setReplyTo(null); setEditingMsg(null); }} aria-label="Cancel"><X size={14} /></button>
               </div>
@@ -910,17 +1276,120 @@ export const ChatsPage: React.FC = () => {
         )}
       </section>
 
-      {/* Info & Controls Panel (Desktop 3rd column or drawer) */}
+      {/* Responsive Info & Thread Management Drawer */}
       {showInfo && activeConv && (
-        <aside style={{ borderLeft: '1px solid var(--border-subtle)', padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <aside className="z-chat-info-drawer" aria-label="Chat Info and Management">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3 className="font-display" style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>Thread Controls</h3>
-            <button type="button" className="z-btn-icon" onClick={() => setShowInfo(false)}><X size={16} /></button>
+            <h3 className="font-display" style={{ fontSize: 'var(--text-sm)', fontWeight: 800 }}>Chat Info &amp; Controls</h3>
+            <button type="button" className="z-btn-icon" onClick={() => setShowInfo(false)} aria-label="Close panel"><X size={16} /></button>
           </div>
+
+          {/* Peer Summary */}
+          {activeConv.type === 'direct' && (() => {
+            const peer = activeConv.participants?.find((p) => p.user_id !== user.id);
+            if (!peer) return null;
+            return (
+              <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <UserAvatar name={peer.profile?.display_name ?? 'User'} src={peer.profile?.avatar_url} size={44} online={peer.profile?.is_online} />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="truncate" style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>{peer.profile?.display_name ?? 'Contact'}</div>
+                    <div className="truncate" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>@{peer.profile?.username ?? 'member'}</div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {peer.profile?.username && (
+                    <Link to={`/u/${encodeURIComponent(peer.profile.username)}`} className="z-btn z-btn-secondary z-btn-sm">
+                      <User size={13} /> Profile
+                    </Link>
+                  )}
+                  <button
+                    type="button"
+                    className="z-btn z-btn-secondary z-btn-sm"
+                    onClick={async () => {
+                      const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'voice_1to1' });
+                      if (error) setFeedback({ type: 'danger', text: error.message });
+                      else navigate(`/calls?room=${encodeURIComponent((data as { room_code: string }).room_code)}`);
+                    }}
+                  >
+                    <Phone size={13} /> Voice
+                  </button>
+                  <button
+                    type="button"
+                    className="z-btn z-btn-secondary z-btn-sm"
+                    onClick={async () => {
+                      const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'video_1to1' });
+                      if (error) setFeedback({ type: 'danger', text: error.message });
+                      else navigate(`/calls?room=${encodeURIComponent((data as { room_code: string }).room_code)}`);
+                    }}
+                  >
+                    <Video size={13} /> Video
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Chat Appearance */}
           <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 'var(--text-xs)' }}>
-            <div><strong>Invite Code:</strong> <span className="font-mono">{activeConv.invite_code}</span></div>
+            <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Palette size={14} style={{ color: 'var(--brand-cobalt-bright)' }} /> Chat Wallpaper
+            </div>
+            <div style={{ color: 'var(--text-secondary)' }}>
+              Active: <strong>{resolveWallpaperPreset(activeWallpaperId)?.name ?? 'Custom Wallpaper'}</strong>
+              {myActiveParticipant?.chat_wallpaper ? ' (Custom for this chat)' : ' (Global default)'}
+            </div>
+            <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => setWallpaperOpen(true)}>
+              Change Wallpaper
+            </button>
+          </div>
+
+          {/* Complete Conversation Management */}
+          <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 'var(--text-xs)' }}>
+            <div style={{ fontWeight: 700 }}>Conversation Controls</div>
+            {activeConv.invite_code && <div><strong>Invite Code:</strong> <span className="font-mono">{activeConv.invite_code}</span></div>}
             <div><strong>Disappearing:</strong> {activeConv.disappearing_ttl_seconds ? `${activeConv.disappearing_ttl_seconds / 3600}h` : 'Off'}</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="z-btn z-btn-secondary z-btn-sm"
+                onClick={() =>
+                  handleToggleConvPref(
+                    activeConv,
+                    { p_is_pinned: !myActiveParticipant?.is_pinned },
+                    myActiveParticipant?.is_pinned ? 'Conversation unpinned.' : 'Conversation pinned to top.',
+                  )
+                }
+              >
+                {myActiveParticipant?.is_pinned ? <><PinOff size={13} /> Unpin</> : <><Pin size={13} /> Pin</>}
+              </button>
+              <button
+                type="button"
+                className="z-btn z-btn-secondary z-btn-sm"
+                onClick={() =>
+                  handleToggleConvPref(
+                    activeConv,
+                    { p_is_muted: !myActiveParticipant?.is_muted },
+                    myActiveParticipant?.is_muted ? 'Conversation unmuted.' : 'Conversation muted.',
+                  )
+                }
+              >
+                {myActiveParticipant?.is_muted ? <><Bell size={13} /> Unmute</> : <><BellOff size={13} /> Mute</>}
+              </button>
+              <button
+                type="button"
+                className="z-btn z-btn-secondary z-btn-sm"
+                onClick={() =>
+                  handleToggleConvPref(
+                    activeConv,
+                    { p_is_archived: !myActiveParticipant?.is_archived },
+                    myActiveParticipant?.is_archived ? 'Conversation unarchived.' : 'Conversation archived.',
+                    !myActiveParticipant?.is_archived,
+                  )
+                }
+              >
+                {myActiveParticipant?.is_archived ? <><ArchiveRestore size={13} /> Unarchive</> : <><Archive size={13} /> Archive</>}
+              </button>
               <button
                 type="button"
                 className="z-btn z-btn-secondary z-btn-sm"
@@ -930,32 +1399,12 @@ export const ChatsPage: React.FC = () => {
                   loadConversations();
                 }}
               >
-                Toggle 24h Disappearing
-              </button>
-              <button
-                type="button"
-                className="z-btn z-btn-secondary z-btn-sm"
-                onClick={async () => {
-                  await supabase.from('conversation_participants').update({ is_muted: true }).eq('conversation_id', activeConv.id).eq('user_id', user.id);
-                  setFeedback('Conversation muted.');
-                }}
-              >
-                <BellOff size={13} /> Mute
-              </button>
-              <button
-                type="button"
-                className="z-btn z-btn-secondary z-btn-sm"
-                onClick={async () => {
-                  await supabase.from('conversation_participants').update({ is_archived: true }).eq('conversation_id', activeConv.id).eq('user_id', user.id);
-                  setActiveConvId(null);
-                  loadConversations();
-                }}
-              >
-                <Archive size={13} /> Archive
+                {activeConv.disappearing_ttl_seconds ? 'Disable 24h Timer' : 'Enable 24h Timer'}
               </button>
             </div>
           </div>
 
+          {/* Encrypted Chat Backup */}
           <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>Encrypted Chat Backup</div>
             <input
@@ -970,71 +1419,56 @@ export const ChatsPage: React.FC = () => {
             </button>
           </div>
 
-          {activeConv.type === 'direct' && (() => {
-            const peer = activeConv.participants?.find((p) => p.user_id !== user.id);
-            if (!peer) return null;
-            return (
-              <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>Direct Contact Controls</div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="z-btn z-btn-secondary z-btn-sm"
-                    onClick={async () => {
-                      const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'voice_1to1' });
-                      if (error) setFeedback(error.message);
-                      else navigate(`/calls?room=${encodeURIComponent((data as { room_code: string }).room_code)}`);
-                    }}
-                  >
-                    <Phone size={13} /> Voice Call
-                  </button>
-                  <button
-                    type="button"
-                    className="z-btn z-btn-secondary z-btn-sm"
-                    onClick={async () => {
-                      const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'video_1to1' });
-                      if (error) setFeedback(error.message);
-                      else navigate(`/calls?room=${encodeURIComponent((data as { room_code: string }).room_code)}`);
-                    }}
-                  >
-                    <Video size={13} /> Video Call
-                  </button>
-                  <button
-                    type="button"
-                    className="z-btn z-btn-danger z-btn-sm"
-                    onClick={async () => {
-                      const { error } = await supabase.rpc('block_user', { p_target_id: peer.user_id });
-                      if (error) setFeedback(error.message);
-                      else {
-                        setFeedback(`Blocked @${peer.profile?.username ?? 'user'}. Messaging and calling are now disabled.`);
-                        setShowInfo(false);
-                        await loadConversations();
-                      }
-                    }}
-                  >
-                    <Ban size={13} /> Block User
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
-
-          <button
-            type="button"
-            className="z-btn z-btn-danger z-btn-sm"
-            onClick={async () => {
-              await supabase.from('reports').insert({
-                reporter_id: user.id,
-                target_type: 'message',
-                target_id: activeConv.id,
-                reason: 'harassment',
-                details: 'Reported from conversation thread controls.',
-              });
-              setFeedback('Report submitted to ZUNIVO Moderation Center.');
-            }}
-          >
-            <ShieldAlert size={14} /> Report Conversation
-          </button>
+          {/* Separate Destructive & Safety Actions */}
+          <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>Safety &amp; Cleanup (Independent Actions)</div>
+            <button
+              type="button"
+              className="z-btn z-btn-secondary z-btn-sm"
+              onClick={() => setPendingConfirm({ kind: 'clear_chat', conv: activeConv })}
+            >
+              <Eraser size={13} /> Clear Chat History
+            </button>
+            <button
+              type="button"
+              className="z-btn z-btn-danger z-btn-sm"
+              onClick={() => setPendingConfirm({ kind: 'delete_chat', conv: activeConv })}
+            >
+              <Trash2 size={13} /> Delete Conversation
+            </button>
+            {activeConv.type === 'direct' && (() => {
+              const peer = activeConv.participants?.find((p) => p.user_id !== user.id);
+              if (!peer) return null;
+              return (
+                <button
+                  type="button"
+                  className="z-btn z-btn-danger z-btn-sm"
+                  onClick={() =>
+                    setPendingConfirm({
+                      kind: 'block_peer',
+                      peerId: peer.user_id,
+                      peerUsername: peer.profile?.username ?? 'user',
+                    })
+                  }
+                >
+                  <Ban size={13} /> Block @{peer.profile?.username ?? 'User'}
+                </button>
+              );
+            })()}
+            <button
+              type="button"
+              className="z-btn z-btn-danger z-btn-sm"
+              onClick={() =>
+                setReportTarget({
+                  type: 'message',
+                  id: activeConv.id,
+                  label: getConvLabel(activeConv),
+                })
+              }
+            >
+              <ShieldAlert size={13} /> Report Conversation
+            </button>
+          </div>
         </aside>
       )}
 
@@ -1096,6 +1530,38 @@ export const ChatsPage: React.FC = () => {
         </div>
       )}
 
+      {/* Forward Message Modal */}
+      {forwardMsg && (
+        <div className="z-modal-backdrop" onClick={() => !actionBusy && setForwardMsg(null)}>
+          <div className="z-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Forward size={16} /> Forward Message
+              </h3>
+              <button type="button" className="z-btn-icon" onClick={() => setForwardMsg(null)}><X size={17} /></button>
+            </div>
+            <div className="z-card-elevated truncate" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+              {getReadableMessageText(forwardMsg)}
+            </div>
+            <div style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {conversations.filter((c) => !c.participants?.find((p) => p.user_id === user.id)?.deleted_at).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  disabled={actionBusy}
+                  className="z-card-elevated"
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 10 }}
+                  onClick={() => handleForwardToConversation(c)}
+                >
+                  <span className="truncate" style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{getConvLabel(c)}</span>
+                  <span className="z-pill info">Send</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Safety Number Verification Modal */}
       {safetyModalOpen && (
         <div className="z-modal-backdrop" onClick={() => setSafetyModalOpen(false)}>
@@ -1107,13 +1573,54 @@ export const ChatsPage: React.FC = () => {
               <button type="button" className="z-btn-icon" onClick={() => setSafetyModalOpen(false)}><X size={18} /></button>
             </div>
             <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginBottom: 12 }}>
-              Protocol: WebCrypto ECDH NIST P-256 + HKDF-SHA-256 + AES-256-GCM. Private keys are stored strictly on-device in IndexedDB / Android Keystore. Compare this fingerprint with your contact to verify end-to-end key integrity. (Note: Independent third-party cryptographic audit pending before formal certification claims.)
+              Protocol: WebCrypto ECDH NIST P-256 + HKDF-SHA-256 + AES-256-GCM. Private keys are stored strictly on-device in IndexedDB / Android Keystore. Compare this fingerprint with your contact to verify end-to-end key integrity.
             </p>
             <div className="z-card-elevated font-mono" style={{ textAlign: 'center', letterSpacing: '0.08em', fontSize: 'var(--text-sm)', lineHeight: 1.9 }}>
               {safetyNumber || 'Generating device identity fingerprint...'}
             </div>
           </div>
         </div>
+      )}
+
+      {/* Per-Chat / Global Wallpaper Picker */}
+      <WallpaperPickerModal
+        open={wallpaperOpen}
+        initialScope={activeConv ? 'single_chat' : 'all_chats'}
+        conversationId={activeConv?.id ?? null}
+        conversationTitle={activeConv ? getConvLabel(activeConv) : null}
+        currentConversationWallpaper={myActiveParticipant?.chat_wallpaper ?? null}
+        onClose={() => setWallpaperOpen(false)}
+        onApplied={async (msg) => {
+          setFeedback({ type: 'success', text: msg });
+          await loadConversations();
+        }}
+      />
+
+      {/* Destructive Action Confirmation Dialog */}
+      {confirmDialogConfig && (
+        <ConfirmDialog
+          open
+          title={confirmDialogConfig.title}
+          description={confirmDialogConfig.description}
+          confirmLabel={confirmDialogConfig.confirmLabel}
+          danger={confirmDialogConfig.danger}
+          busy={actionBusy}
+          onConfirm={executePendingConfirm}
+          onCancel={() => setPendingConfirm(null)}
+        />
+      )}
+
+      {/* Report Modal */}
+      {reportTarget && (
+        <ReportModal
+          open
+          reporterId={user.id}
+          targetType={reportTarget.type}
+          targetId={reportTarget.id}
+          targetLabel={reportTarget.label}
+          onClose={() => setReportTarget(null)}
+          onSubmitted={(text) => setFeedback({ type: 'success', text })}
+        />
       )}
     </div>
   );

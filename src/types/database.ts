@@ -31,6 +31,15 @@ export interface FriendsHubData {
   recent: Array<{ last_interacted_at: string; source: 'chat' | 'call'; is_friend: boolean; profile: PublicProfile }>;
 }
 
+export type AccentTheme = 'cobalt' | 'violet' | 'emerald' | 'amber' | 'rose' | 'titanium';
+
+export interface BlockedDirectoryEntry {
+  block_id: string;
+  blocked_at: string;
+  reason: string;
+  profile: PublicProfile;
+}
+
 export interface Profile {
   id: string;
   zunivo_uid: string;
@@ -57,6 +66,10 @@ export interface Profile {
   message_privacy: 'everyone' | 'followers' | 'contacts';
   call_privacy: 'everyone' | 'contacts' | 'nobody';
   theme_preference: 'dark' | 'light' | 'system';
+  dashboard_wallpaper?: string;
+  chat_wallpaper?: string;
+  chat_wallpaper_opacity?: number;
+  accent_theme?: AccentTheme;
   subscription_tier: SubscriptionTier;
   is_online: boolean;
   last_seen_at: string;
@@ -84,6 +97,9 @@ export interface Conversation {
     is_archived: boolean;
     is_pinned: boolean;
     unread_count: number;
+    cleared_at?: string | null;
+    deleted_at?: string | null;
+    chat_wallpaper?: string | null;
     profile?: PublicProfile;
   }>;
 }
@@ -116,6 +132,7 @@ export interface Message {
   created_at: string;
   sender?: Profile;
   reactions?: Array<{ id: string; user_id: string; emoji: string }>;
+  receipts?: Array<{ user_id: string; delivered_at?: string | null; read_at: string | null }>;
 }
 
 export interface CallRecord {

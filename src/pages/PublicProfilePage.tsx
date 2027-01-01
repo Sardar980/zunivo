@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Phone,
   Settings,
+  ShieldAlert,
   UserMinus,
   UserPlus,
   Video,
@@ -17,6 +18,8 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { BrandFooter } from '../components/BrandMark';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ReportModal } from '../components/ReportModal';
 import { EmptyState, LoadingBlock, UserAvatar } from '../components/StatusViews';
 import type { PublicProfile, RelationshipStatus } from '../types/database';
 
@@ -38,6 +41,8 @@ export const PublicProfilePage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'danger' | 'info'; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [confirmBlockOpen, setConfirmBlockOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
 
   const loadProfile = useCallback(async () => {
     if (!identifier) {
@@ -304,14 +309,17 @@ export const PublicProfilePage: React.FC = () => {
                     type="button"
                     className="z-btn z-btn-danger z-btn-sm"
                     disabled={busy}
-                    onClick={() =>
-                      runRpc(
-                        async () => await supabase.rpc('block_user', { p_target_id: profileData.id }),
-                        `Blocked @${profileData.username}.`,
-                      )
-                    }
+                    onClick={() => setConfirmBlockOpen(true)}
                   >
                     <Ban size={14} /> Block
+                  </button>
+                  <button
+                    type="button"
+                    className="z-btn z-btn-ghost z-btn-sm"
+                    disabled={busy}
+                    onClick={() => setReportOpen(true)}
+                  >
+                    <ShieldAlert size={14} /> Report User
                   </button>
                 </>
               )}
@@ -319,6 +327,35 @@ export const PublicProfilePage: React.FC = () => {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmBlockOpen}
+        title={`Block @${profileData.username}?`}
+        description="Blocking prevents this user from messaging you, sharing media, calling you, or sending friend requests. Your block is stored persistently until you unblock them."
+        confirmLabel="Confirm Block"
+        danger
+        busy={busy}
+        onConfirm={async () => {
+          setConfirmBlockOpen(false);
+          await runRpc(
+            async () => await supabase.rpc('block_user', { p_target_id: profileData.id }),
+            `Blocked @${profileData.username}.`,
+          );
+        }}
+        onCancel={() => setConfirmBlockOpen(false)}
+      />
+
+      {user && (
+        <ReportModal
+          open={reportOpen}
+          reporterId={user.id}
+          targetType="user"
+          targetId={profileData.id}
+          targetLabel={`@${profileData.username}`}
+          onClose={() => setReportOpen(false)}
+          onSubmitted={(text) => setFeedback({ type: 'success', text })}
+        />
+      )}
 
       <BrandFooter />
     </div>

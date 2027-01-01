@@ -17,8 +17,9 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { BrandFooter, BrandMark } from '../components/BrandMark';
+import { CountrySelector } from '../components/CountrySelector';
 import { useAuth } from '../contexts/AuthContext';
-import { COUNTRIES, formatPhoneToE164 } from '../lib/countries';
+import { findCountryByCode, formatPhoneToE164 } from '../lib/countries';
 import { validateHandleStrict } from '../lib/identity';
 import { callEdgeFunction, supabase } from '../lib/supabase';
 import {
@@ -86,7 +87,7 @@ export const AuthPage: React.FC = () => {
         : null,
   );
 
-  const selectedCountry = COUNTRIES.find((c) => c.code === countryCode) ?? COUNTRIES[0];
+  const selectedCountry = findCountryByCode(countryCode);
   const passCheck = validatePassword(password);
 
   useEffect(() => {
@@ -756,13 +757,12 @@ export const AuthPage: React.FC = () => {
               <div className="z-grid-2" style={{ gap: 10 }}>
                 <div>
                   <label className="z-label" htmlFor="reg-country">Country</label>
-                  <select id="reg-country" className="z-select" value={countryCode} onChange={(e) => setCountryCode(e.target.value)}>
-                    {COUNTRIES.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.name} ({c.dial})
-                      </option>
-                    ))}
-                  </select>
+                  <CountrySelector
+                    id="reg-country"
+                    value={countryCode}
+                    onChange={setCountryCode}
+                    disabled={busy}
+                  />
                 </div>
                 <div>
                   <label className="z-label" htmlFor="reg-dob">Date of Birth (Optional)</label>
@@ -809,22 +809,22 @@ export const AuthPage: React.FC = () => {
                 <>
                   <div>
                     <label className="z-label" htmlFor="otp-country">Country / Region</label>
-                    <select id="otp-country" className="z-select" value={countryCode} onChange={(e) => setCountryCode(e.target.value)}>
-                      {COUNTRIES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.name} ({c.dial})
-                        </option>
-                      ))}
-                    </select>
+                    <CountrySelector
+                      id="otp-country"
+                      value={countryCode}
+                      onChange={setCountryCode}
+                      disabled={busy}
+                    />
                   </div>
                   <div>
                     <label className="z-label" htmlFor="otp-phone">Phone Number</label>
                     <div style={{ display: 'flex', gap: 8 }}>
                       <div
                         className="z-input font-mono"
-                        style={{ width: 74, flexShrink: 0, textAlign: 'center', fontWeight: 600 }}
+                        style={{ width: 86, flexShrink: 0, textAlign: 'center', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
                       >
-                        {selectedCountry.dial}
+                        <span aria-hidden="true">{selectedCountry.flag}</span>
+                        <span>{selectedCountry.dial}</span>
                       </div>
                       <input
                         id="otp-phone"

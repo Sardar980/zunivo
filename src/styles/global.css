@@ -520,6 +520,18 @@ a {
   }
 }
 
+.z-has-wallpaper .z-card {
+  background: var(--bg-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.z-has-wallpaper .z-card-elevated {
+  background: color-mix(in srgb, var(--bg-elevated) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
 /* Chats Adaptive Master-Detail Layout */
 .z-chat-layout {
   display: grid;
@@ -528,18 +540,19 @@ a {
   min-height: 420px;
   background: var(--bg-surface);
   overflow: hidden;
+  position: relative;
 }
 
 @media (min-width: 640px) {
   .z-chat-layout {
     height: calc(100dvh - var(--topbar-h) - var(--safe-top));
-    grid-template-columns: minmax(250px, 320px) minmax(0, 1fr);
+    grid-template-columns: minmax(260px, 330px) minmax(0, 1fr);
   }
 }
 
 @media (min-width: 1200px) {
   .z-chat-layout.with-info {
-    grid-template-columns: 320px minmax(0, 1fr) 280px;
+    grid-template-columns: 320px minmax(0, 1fr) 310px;
   }
 }
 
@@ -550,6 +563,55 @@ a {
   .z-chat-pane-hidden-mobile {
     display: flex;
   }
+}
+
+/* Responsive Thread Info Drawer: slide-over on < 1200px, docked 3rd column on >= 1200px */
+.z-chat-info-drawer {
+  position: fixed;
+  top: calc(var(--topbar-h) + var(--safe-top));
+  right: 0;
+  bottom: calc(var(--bottombar-h) + var(--safe-bottom));
+  width: min(92vw, 340px);
+  z-index: 65;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  padding: 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (min-width: 640px) {
+  .z-chat-info-drawer {
+    bottom: 0;
+  }
+}
+
+@media (min-width: 1200px) {
+  .z-chat-info-drawer {
+    position: static;
+    width: auto;
+    z-index: auto;
+    box-shadow: none;
+    border-left: 1px solid var(--border-subtle);
+  }
+}
+
+.z-unread-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--brand-cobalt);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 /* Horizontal Scroll Strips (Stories, Filter Chips) */

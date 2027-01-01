@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Ban,
   Bell,
+  CircleDot,
   Clapperboard,
   Compass,
   Home,
@@ -9,6 +11,7 @@ import {
   Menu,
   MessageSquare,
   Moon,
+  Palette,
   PhoneCall,
   Radio,
   Settings,
@@ -20,12 +23,13 @@ import {
   UserCheck,
   Users,
   X,
-  CircleDot,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { OfflineBanner, UserAvatar } from './StatusViews';
+import { WallpaperPickerModal } from './WallpaperPickerModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { getWallpaperSurfaceStyle } from '../lib/wallpapers';
 import { supabase } from '../lib/supabase';
 
 interface NavEntry {
@@ -37,14 +41,36 @@ interface NavEntry {
 
 export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> = ({ children, noPad = false }) => {
   const { profile, user, isOnline } = useAuth();
-  const { resolved, toggle } = useTheme();
+  const { resolved, toggle, appearance, hydrateFromProfile } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [wallpaperModalOpen, setWallpaperModalOpen] = useState(false);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [incomingFriendReqs, setIncomingFriendReqs] = useState(0);
 
   const isAdmin = profile?.role === 'super_admin' || profile?.role === 'moderator';
+
+  // Hydrate user's persistent cloud appearance preferences once profile loads
+  useEffect(() => {
+    if (!profile) return;
+    hydrateFromProfile({
+      theme_preference: profile.theme_preference,
+      dashboard_wallpaper: profile.dashboard_wallpaper,
+      chat_wallpaper: profile.chat_wallpaper,
+      chat_wallpaper_opacity:
+        profile.chat_wallpaper_opacity !== undefined ? Number(profile.chat_wallpaper_opacity) : null,
+      accent_theme: profile.accent_theme,
+    });
+  }, [
+    profile?.id,
+    profile?.theme_preference,
+    profile?.dashboard_wallpaper,
+    profile?.chat_wallpaper,
+    profile?.chat_wallpaper_opacity,
+    profile?.accent_theme,
+    hydrateFromProfile,
+  ]);
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -96,6 +122,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
     { to: '/share-studio', label: 'Share Studio', icon: <Share2 size={20} /> },
     { to: '/creator', label: 'Creator Hub', icon: <LayoutGrid size={20} /> },
     { to: '/ai', label: 'ZUNIVO AI', icon: <Sparkles size={20} /> },
+    { to: '/blocked', label: 'Blocked & Blacklist', icon: <Ban size={20} /> },
     { to: '/profile', label: 'Profile', icon: <User size={20} /> },
     { to: '/settings', label: 'Settings', icon: <Settings size={20} /> },
     { to: '/admin', label: 'Admin Center', icon: <Shield size={20} />, adminOnly: false },
@@ -112,6 +139,11 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
     location.pathname.startsWith('/u/')
       ? 'Public Profile'
       : navItems.find((n) => n.to === location.pathname)?.label ?? 'ZUNIVO';
+
+  const hasDashboardWp = !noPad && appearance.dashboardWallpaper !== 'default';
+  const mainBackdropStyle = hasDashboardWp
+    ? getWallpaperSurfaceStyle(appearance.dashboardWallpaper, resolved, appearance.chatWallpaperOpacity)
+    : undefined;
 
   return (
     <div className="z-shell">
@@ -158,13 +190,13 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
             color: 'var(--text-muted)',
           }}
         >
-          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v1.2.1</span>
+          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v1.3.0</span>
           <span>Sardar Mobeen • Mobeen Digital Solutions</span>
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <div className="z-main-wrap">
+      <div className={`z-main-wrap ${hasDashboardWp ? 'z-has-wallpaper' : ''}`} style={mainBackdropStyle}>
         <header className="z-topbar">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center' }} className="topbar-brand-mobile">
@@ -176,6 +208,16 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="z-btn-icon"
+              onClick={() => setWallpaperModalOpen(true)}
+              aria-label="Customize wallpaper and theme"
+              title="Wallpapers & Theme Studio"
+            >
+              <Palette size={18} />
+            </button>
+
             <button
               type="button"
               className="z-btn-icon"
@@ -318,6 +360,13 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
           </div>
         </div>
       )}
+
+      {/* Global Appearance & Wallpaper Studio Modal */}
+      <WallpaperPickerModal
+        open={wallpaperModalOpen}
+        initialScope={location.pathname === '/chats' ? 'all_chats' : 'dashboard'}
+        onClose={() => setWallpaperModalOpen(false)}
+      />
     </div>
   );
 };

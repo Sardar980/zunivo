@@ -630,41 +630,57 @@ export const FriendsPage: React.FC = () => {
 
           {/* BLOCKED USERS */}
           {tab === 'blocked' && (
-            hub.blocked.length === 0 ? (
-              <EmptyState
-                icon={<ShieldOff size={26} />}
-                title="No blocked users"
-                description="Users you block cannot view your profile, send friend requests, message you, share media, or call you."
-              />
-            ) : (
-              hub.blocked.map((b) => (
-                <div key={b.block_id} className="z-card-elevated" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    <UserAvatar name={b.profile.display_name} src={b.profile.avatar_url} size={40} />
-                    <div style={{ minWidth: 0 }}>
-                      <div className="truncate" style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>{b.profile.display_name}</div>
-                      <div className="truncate" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                        @{b.profile.username} • Blocked {new Date(b.blocked_at).toLocaleDateString()}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                  Need advanced Blacklist Management, search, or user reporting?
+                </span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <Link to="/blocked?tab=blocked" className="z-btn z-btn-secondary z-btn-sm">
+                    <ShieldOff size={13} /> Open Blocked Users
+                  </Link>
+                  <Link to="/blocked?tab=blacklist" className="z-btn z-btn-danger z-btn-sm">
+                    <Ban size={13} /> Blacklist Management
+                  </Link>
+                </div>
+              </div>
+              {hub.blocked.length === 0 ? (
+                <EmptyState
+                  icon={<ShieldOff size={26} />}
+                  title="No blocked users"
+                  description="Users you block cannot view your profile, send friend requests, message you, share media, or call you."
+                />
+              ) : (
+                hub.blocked.map((b) => (
+                  <div key={b.block_id} className="z-card-elevated" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <UserAvatar name={b.profile.display_name} src={b.profile.avatar_url} size={40} />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="truncate" style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>{b.profile.display_name}</div>
+                        <div className="truncate" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                          @{b.profile.username} • Blocked {new Date(b.blocked_at).toLocaleDateString()}
+                        </div>
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      className="z-btn z-btn-secondary z-btn-sm"
+                      disabled={busyId === `unblk:${b.profile.id}`}
+                      onClick={() => {
+                        if (!window.confirm(`Unblock @${b.profile.username}? Deleted conversations will not be restored.`)) return;
+                        runAction(
+                          `unblk:${b.profile.id}`,
+                          async () => await supabase.rpc('unblock_user', { p_target_id: b.profile.id }),
+                          `Unblocked @${b.profile.username}.`,
+                        );
+                      }}
+                    >
+                      Unblock
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="z-btn z-btn-secondary z-btn-sm"
-                    disabled={busyId === `unblk:${b.profile.id}`}
-                    onClick={() =>
-                      runAction(
-                        `unblk:${b.profile.id}`,
-                        async () => await supabase.rpc('unblock_user', { p_target_id: b.profile.id }),
-                        `Unblocked @${b.profile.username}.`,
-                      )
-                    }
-                  >
-                    Unblock
-                  </button>
-                </div>
-              ))
-            )
+                ))
+              )}
+            </div>
           )}
         </div>
       )}
