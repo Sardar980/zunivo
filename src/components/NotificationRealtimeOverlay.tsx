@@ -1,39 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, PhoneCall, PhoneOff, Video, X } from 'lucide-react';
+import { Bell, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import {
   DEFAULT_NOTIFICATION_PREFS,
-  dispatchVerifiedNotification,
   getActiveConversationTracker,
   isQuietHoursActiveLocal,
   loadNotificationPreferences,
   playZunivoSound,
   stopZunivoRingtone,
 } from '../lib/notifications';
-import { dismissAndroidCallNotification } from '../lib/nativeBridge';
-import { UserAvatar } from './StatusViews';
 import type { NotificationItem, NotificationPreferences } from '../types/database';
 
 /**
- * Global WhatsApp-style foreground real-time notification banner & incoming Voice/Video call overlay.
- * Suppresses active-conversation message banners, plays genuine ZUNIVO studio tones when allowed,
- * and offers Answer / Decline controls for incoming calls.
+ * Global WhatsApp-style foreground real-time notification banner for messages & social activity.
+ * Suppresses active-conversation message banners and plays user-selected ZUNIVO Sound Studio tones.
+ * Incoming Voice/Video calls are presented full-screen by GlobalCallOverlay via CallProvider.
  */
 export const NotificationRealtimeOverlay: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [prefs, setPrefs] = useState<NotificationPreferences>(DEFAULT_NOTIFICATION_PREFS);
   const [toast, setToast] = useState<NotificationItem | null>(null);
-  const [incomingCall, setIncomingCall] = useState<{
-    notificationId: string;
-    callId: string;
-    roomCode: string;
-    callerName: string;
-    callerAvatar?: string;
-    isVideo: boolean;
-  } | null>(null);
 
   const prefsRef = useRef<NotificationPreferences>(DEFAULT_NOTIFICATION_PREFS);
   const seenIdsRef = useRef<Set<string>>(new Set());
@@ -95,35 +84,23 @@ export const NotificationRealtimeOverlay: React.FC = () => {
             return;
           }
 
+          // Incoming calls are presented by the full-screen GlobalCallOverlay via CallProvider
           if (item.category === 'call' || eventType === 'call_incoming') {
-            const isVideo = Boolean(meta.isVideo) || String(meta.callType ?? '').includes('video');
-            if ((isVideo && !p.video_calls_enabled) || (!isVideo && !p.voice_calls_enabled)) return;
-
-            const callId = String(meta.callId ?? '');
-            const roomCode = String(meta.roomCode ?? '');
-            setIncomingCall({
-              notificationId: item.id,
-              callId,
-              roomCode,
-              callerName: String(meta.callerName ?? item.title ?? 'ZUNIVO Caller'),
-              callerAvatar: typeof meta.callerAvatar === 'string' ? meta.callerAvatar : undefined,
-              isVideo,
-            });
-            if (p.sound_enabled) playZunivoSound('call', true);
-            if (p.vibration_enabled && typeof navigator !== 'undefined' && navigator.vibrate) {
-              navigator.vibrate([450, 250, 450, 250, 450]);
-            }
-            if (callTimerRef.current) clearTimeout(callTimerRef.current);
-            callTimerRef.current = setTimeout(() => {
-              stopZunivoRingtone();
-              setIncomingCall(null);
-            }, 42000);
             return;
           }
 
           setToast(item);
           if (p.sound_enabled) {
-            playZunivoSound(item.category === 'message' ? 'message' : 'ping');
+            const isGroupMsg = Boolean(meta.isGroup);
+            if (item.category === 'message') {
+              playZunivoSound(
+                isGroupMsg ? 'group' : 'message',
+                false,
+                isGroupMsg ? p.group_tone : p.message_tone,
+              );
+            } else {
+              playZunivoSound('ping');
+            }
           }
           if (p.vibration_enabled && typeof navigator !== 'undefined' && navigator.vibrate) {
             navigator.vibrate([120, 60, 120]);
@@ -142,93 +119,10 @@ export const NotificationRealtimeOverlay: React.FC = () => {
     };
   }, [user?.id]);
 
-  const handleAnswerCall = async () => {
-    if (!incomingCall) return;
-    stopZunivoRingtone();
-    const { callId, roomCode, notificationId } = incomingCall;
-    setIncomingCall(null);
-    await dismissAndroidCallNotification(callId);
-    if (callId) {
-      await supabase.rpc('update_call_status', { p_call_id: callId, p_status: 'active' });
-    }
-    await supabase.from('notifications').update({ is_read: true }).eq('id', notificationId);
-    navigate(`/calls?room=${encodeURIComponent(roomCode)}&callId=${encodeURIComponent(callId)}&action=answer`);
-  };
-
-  const handleDeclineCall = async () => {
-    if (!incomingCall) return;
-    stopZunivoRingtone();
-    const { callId, notificationId } = incomingCall;
-    setIncomingCall(null);
-    await dismissAndroidCallNotification(callId);
-    if (callId) {
-      await supabase.rpc('update_call_status', { p_call_id: callId, p_status: 'declined' });
-      void dispatchVerifiedNotification({ eventType: 'call_declined', callId });
-    }
-    await supabase.from('notifications').update({ is_read: true }).eq('id', notificationId);
-  };
-
   return (
     <>
-      {/* WhatsApp-Style Incoming Voice/Video Call Overlay */}
-      {incomingCall && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Incoming ZUNIVO Call"
-          style={{
-            position: 'fixed',
-            top: 'calc(var(--safe-top) + 12px)',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            width: 'min(94vw, 400px)',
-            zIndex: 180,
-            background: 'linear-gradient(145deg, rgba(15,23,42,0.97), rgba(30,41,59,0.96))',
-            color: '#f8fafc',
-            border: '1px solid rgba(96, 165, 250, 0.45)',
-            borderRadius: 'var(--radius-xl)',
-            padding: 16,
-            boxShadow: '0 22px 60px rgba(0, 0, 0, 0.65)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 14,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <UserAvatar name={incomingCall.callerName} src={incomingCall.callerAvatar} size={50} online />
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#60a5fa', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5 }}>
-                {incomingCall.isVideo ? <Video size={13} /> : <PhoneCall size={13} />}
-                Incoming ZUNIVO {incomingCall.isVideo ? 'Video' : 'Voice'} Call
-              </div>
-              <div className="font-display truncate" style={{ fontSize: 'var(--text-base)', fontWeight: 800 }}>
-                {incomingCall.callerName}
-              </div>
-            </div>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <button
-              type="button"
-              className="z-btn"
-              onClick={handleDeclineCall}
-              style={{ background: '#dc2626', color: '#ffffff' }}
-            >
-              <PhoneOff size={15} /> Decline
-            </button>
-            <button
-              type="button"
-              className="z-btn"
-              onClick={handleAnswerCall}
-              style={{ background: '#10b981', color: '#ffffff' }}
-            >
-              {incomingCall.isVideo ? <Video size={15} /> : <PhoneCall size={15} />} Answer
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Floating Foreground Message / Social / Missed-Call Toast Banner */}
-      {toast && !incomingCall && (
+      {toast && (
         <div
           role="status"
           style={{

@@ -191,7 +191,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
             color: 'var(--text-muted)',
           }}
         >
-          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v1.4.1</span>
+          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v2.0.0</span>
           <span>Sardar Mobeen • Mobeen Digital Solutions</span>
         </div>
       </aside>

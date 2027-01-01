@@ -208,6 +208,7 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
   const trendingTags = Array.from(new Set(posts.flatMap((p) => p.hashtags ?? []))).slice(0, 10);
 
   return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 1220, margin: '0 auto', width: '100%' }}>
     <div className="z-feed-layout">
       {/* Main Feed Column */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
@@ -216,15 +217,16 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
           <div
             className="z-card"
             style={{
-              background: 'linear-gradient(135deg, rgba(59,130,246,0.14) 0%, rgba(99,102,241,0.10) 55%, var(--bg-surface) 100%)',
+              background: 'linear-gradient(135deg, rgba(59,130,246,0.16) 0%, rgba(99,102,241,0.11) 55%, var(--bg-surface) 100%)',
               display: 'flex',
               flexDirection: 'column',
               gap: 12,
+              borderColor: 'rgba(59,130,246,0.26)',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                <UserAvatar name={profile.display_name} src={profile.avatar_url} size={44} online />
+                <UserAvatar name={profile.display_name} src={profile.avatar_url} size={46} online />
                 <div style={{ minWidth: 0 }}>
                   <div className="font-display truncate" style={{ fontSize: 'var(--text-base)', fontWeight: 800 }}>
                     Welcome back, {profile.display_name}
@@ -246,11 +248,14 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
               <Link to="/chats" className="z-btn z-btn-primary z-btn-sm">
                 <MessageCircle size={14} /> Private Chats
               </Link>
+              <Link to="/calls" className="z-btn z-btn-secondary z-btn-sm">
+                <PhoneCall size={14} /> Direct Calls
+              </Link>
               <Link to="/friends" className="z-btn z-btn-secondary z-btn-sm">
                 <UserPlus size={14} /> Friends &amp; Search
               </Link>
-              <Link to="/calls" className="z-btn z-btn-secondary z-btn-sm">
-                <PhoneCall size={14} /> Voice &amp; Video Calls
+              <Link to="/settings?tab=sounds" className="z-btn z-btn-secondary z-btn-sm">
+                <Sparkles size={14} /> Sound Studio
               </Link>
               <Link to="/blocked" className="z-btn z-btn-secondary z-btn-sm">
                 <ShieldOff size={14} /> Blocked &amp; Blacklist
@@ -266,25 +271,26 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
             style={{
               padding: 0,
               overflow: 'hidden',
-              background: 'linear-gradient(135deg, #0d1322 0%, #141d33 100%)',
+              background: 'linear-gradient(135deg, #0b1120 0%, #16213e 60%, #111827 100%)',
               color: '#f8fafc',
+              borderColor: 'rgba(96, 165, 250, 0.25)',
             }}
           >
             <img
               src="/brand/zunivo-feature-graphic.jpg"
               alt="ZUNIVO — One World. Every Connection."
-              style={{ width: '100%', maxHeight: 200, objectFit: 'cover' }}
+              style={{ width: '100%', maxHeight: 205, objectFit: 'cover' }}
             />
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="z-pill info">ZUNIVO v1.3.0</span>
+                <span className="z-pill info">ZUNIVO v2.0.0</span>
                 <span style={{ fontSize: 'var(--text-xs)', color: '#94a3b8' }}>Global Social Communication Super App</span>
               </div>
               <h2 className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>
                 One World. Every Connection.
               </h2>
-              <p style={{ fontSize: 'var(--text-sm)', color: '#cbd5e1', maxWidth: 620 }}>
-                Private E2EE messaging, LiveKit SFU voice &amp; video rooms, vertical short Clips, 24-hour Stories, Communities, Live Streaming, custom wallpapers, and the Universal Social Share Studio — designed &amp; developed by Sardar Mobeen • Mobeen Digital Solutions.
+              <p style={{ fontSize: 'var(--text-sm)', color: '#cbd5e1', maxWidth: 640 }}>
+                Direct one-tap voice &amp; full-screen HD video calls, WebCrypto E2EE messaging, group calls, Sound &amp; Ringtone Studio, 24-hour Stories, Clips, Communities, custom wallpapers, and the Universal Share Studio.
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
                 <Link to="/auth" className="z-btn z-btn-primary">Create Account / Sign In</Link>
@@ -553,8 +559,6 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
             </article>
           ))
         )}
-
-        <BrandFooter />
       </div>
 
       {/* Right Discovery Rail (Desktop) */}
@@ -609,6 +613,10 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
           <Link to="/ai" className="z-btn z-btn-secondary z-btn-sm" style={{ justifyContent: 'flex-start' }}><Sparkles size={14} /> ZUNIVO AI Assistant</Link>
         </div>
       </aside>
+    </div>
+
+    {/* Signature 3D Creator Branding Footer — Absolute Bottom of Dashboard */}
+    <BrandFooter />
     </div>
   );
 };

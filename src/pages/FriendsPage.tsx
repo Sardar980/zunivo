@@ -20,10 +20,11 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useCall } from '../contexts/CallContext';
 import { supabase } from '../lib/supabase';
 import { dispatchVerifiedNotification } from '../lib/notifications';
 import { EmptyState, LoadingBlock, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
-import type { FriendDirectoryUser, FriendsHubData } from '../types/database';
+import type { FriendDirectoryUser, FriendsHubData, PublicProfile } from '../types/database';
 
 type FriendsTab = 'friends' | 'incoming' | 'sent' | 'recent' | 'blocked';
 
@@ -37,6 +38,7 @@ const EMPTY_HUB: FriendsHubData = {
 
 export const FriendsPage: React.FC = () => {
   const { user, profile } = useAuth();
+  const { startDirectCall } = useCall();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -159,21 +161,25 @@ export const FriendsPage: React.FC = () => {
   const handleStartDirectCall = async (targetId: string, callType: 'voice_1to1' | 'video_1to1') => {
     setBusyId(`call:${callType}:${targetId}`);
     setFeedback(null);
-    const { data, error } = await supabase.rpc('start_direct_call', {
-      p_target_id: targetId,
-      p_call_type: callType,
-    });
+    const found: PublicProfile | undefined =
+      hub.friends.find((f) => f.profile.id === targetId)?.profile ??
+      hub.recent.find((r) => r.profile.id === targetId)?.profile ??
+      searchResults.find((u) => u.id === targetId);
+    const target: PublicProfile = found ?? {
+      id: targetId,
+      zunivo_uid: '',
+      username: 'contact',
+      display_name: 'ZUNIVO Contact',
+      bio: '',
+      avatar_url: null,
+      is_verified: false,
+      is_online: false,
+    };
+    const res = await startDirectCall(target, callType === 'video_1to1' ? 'video' : 'voice');
     setBusyId(null);
-    if (error) {
-      setFeedback({ type: 'danger', text: error.message });
-      return;
+    if (!res.ok && res.error) {
+      setFeedback({ type: 'danger', text: res.error });
     }
-    const callId = (data as { id?: string } | null)?.id;
-    const roomCode = (data as { room_code?: string } | null)?.room_code;
-    if (callId) {
-      void dispatchVerifiedNotification({ eventType: 'call_incoming', callId });
-    }
-    navigate(roomCode ? `/calls?room=${encodeURIComponent(roomCode)}&autostart=1` : '/calls');
   };
 
   if (!user) {

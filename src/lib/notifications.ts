@@ -1,6 +1,8 @@
 import { callEdgeFunction, supabase } from './supabase';
 import type { NotificationPreferences } from '../types/database';
 
+import { DEFAULT_SOUND_SELECTION, resolveSoundSrc } from './soundStudio';
+
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPreferences = {
   push_enabled: true,
   messages_enabled: true,
@@ -23,6 +25,11 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPreferences = {
   quiet_hours_start: '22:00',
   quiet_hours_end: '07:00',
   timezone_offset_minutes: typeof Date !== 'undefined' ? new Date().getTimezoneOffset() : 0,
+  voice_ringtone: DEFAULT_SOUND_SELECTION.voice_ringtone,
+  video_ringtone: DEFAULT_SOUND_SELECTION.video_ringtone,
+  message_tone: DEFAULT_SOUND_SELECTION.message_tone,
+  group_tone: DEFAULT_SOUND_SELECTION.group_tone,
+  custom_sound_name: null,
 };
 
 export interface FcmProviderStatus {
@@ -44,6 +51,10 @@ export function normalizeNotificationPrefs(
     quiet_hours_end: String(row?.quiet_hours_end ?? '07:00').slice(0, 5),
     timezone_offset_minutes:
       typeof row?.timezone_offset_minutes === 'number' ? row.timezone_offset_minutes : tz,
+    voice_ringtone: row?.voice_ringtone || DEFAULT_SOUND_SELECTION.voice_ringtone,
+    video_ringtone: row?.video_ringtone || DEFAULT_SOUND_SELECTION.video_ringtone,
+    message_tone: row?.message_tone || DEFAULT_SOUND_SELECTION.message_tone,
+    group_tone: row?.group_tone || DEFAULT_SOUND_SELECTION.group_tone,
   };
 }
 
@@ -130,23 +141,36 @@ export function getActiveConversationTracker(): string {
   return currentActiveConversationId;
 }
 
-// Play genuine ZUNIVO studio notification audio assets
+// Play genuine ZUNIVO Sound Studio audio assets respecting user selection
 let activeRingtoneAudio: HTMLAudioElement | null = null;
 
-export function playZunivoSound(kind: 'message' | 'ping' | 'call', loop = false): void {
+export function playZunivoSound(
+  kind: 'message' | 'group' | 'ping' | 'call' | 'video_call',
+  loop = false,
+  selectedSoundId?: string | null,
+): void {
   if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
   try {
+    const fallbackId =
+      kind === 'video_call'
+        ? DEFAULT_SOUND_SELECTION.video_ringtone
+        : kind === 'call'
+          ? DEFAULT_SOUND_SELECTION.voice_ringtone
+          : kind === 'group'
+            ? DEFAULT_SOUND_SELECTION.group_tone
+            : DEFAULT_SOUND_SELECTION.message_tone;
+
     const src =
-      kind === 'call'
-        ? '/sounds/zunivo_call_ringtone.wav'
-        : kind === 'message'
-          ? '/sounds/zunivo_message_tone.wav'
-          : '/sounds/zunivo_notification_ping.wav';
-    if (kind === 'call') stopZunivoRingtone();
+      kind === 'ping' && !selectedSoundId
+        ? '/sounds/zunivo_notification_ping.wav'
+        : resolveSoundSrc(selectedSoundId, fallbackId);
+
+    const isRing = kind === 'call' || kind === 'video_call';
+    if (isRing) stopZunivoRingtone();
     const audio = new Audio(src);
     audio.loop = loop;
-    audio.volume = kind === 'call' ? 0.85 : 0.72;
-    if (kind === 'call') activeRingtoneAudio = audio;
+    audio.volume = isRing ? 0.85 : 0.72;
+    if (isRing) activeRingtoneAudio = audio;
     void audio.play().catch(() => {
       // Browser autoplay policy may require prior user interaction
     });

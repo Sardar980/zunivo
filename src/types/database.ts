@@ -144,7 +144,7 @@ export interface CallRecord {
   title: string | null;
   room_code: string;
   livekit_room_name: string;
-  status: 'scheduled' | 'ringing' | 'active' | 'ended' | 'missed' | 'declined';
+  status: 'scheduled' | 'ringing' | 'active' | 'ended' | 'missed' | 'declined' | 'busy';
   max_participants: number;
   waiting_room_enabled: boolean;
   audio_only_fallback: boolean;
@@ -153,6 +153,50 @@ export interface CallRecord {
   ended_at: string | null;
   created_at: string;
   host?: Profile;
+}
+
+export interface CallParticipantInfo {
+  user_id: string;
+  role: 'host' | 'co_host' | 'speaker' | 'participant';
+  status: 'invited' | 'waiting' | 'joined' | 'left' | 'missed' | 'removed' | 'declined' | 'busy';
+  is_muted: boolean;
+  is_camera_off: boolean;
+  is_screen_sharing: boolean;
+  network_quality: 'excellent' | 'good' | 'fair' | 'poor' | 'unknown';
+  joined_at: string | null;
+  profile: PublicProfile;
+}
+
+export interface CallSessionData {
+  call: CallRecord;
+  participants: CallParticipantInfo[];
+}
+
+export interface CallHistoryItem {
+  id: string;
+  call_type: CallRecord['call_type'];
+  title: string | null;
+  status: CallRecord['status'];
+  host_id: string;
+  direction: 'outgoing' | 'incoming';
+  is_group: boolean;
+  started_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+  duration_seconds: number;
+  peers: Array<PublicProfile & { participant_status: string }>;
+}
+
+export interface StorageSummary {
+  messages_sent: number;
+  chat_media_files: number;
+  chat_media_bytes: number;
+  posts_count: number;
+  clips_count: number;
+  stories_count: number;
+  backups_count: number;
+  backups_bytes: number;
+  total_tracked_bytes: number;
 }
 
 export interface Post {
@@ -283,4 +327,9 @@ export interface NotificationPreferences {
   quiet_hours_start: string;
   quiet_hours_end: string;
   timezone_offset_minutes: number;
+  voice_ringtone?: string;
+  video_ringtone?: string;
+  message_tone?: string;
+  group_tone?: string;
+  custom_sound_name?: string | null;
 }

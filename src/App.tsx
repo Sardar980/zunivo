@@ -2,7 +2,9 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { CallProvider } from './contexts/CallContext';
 import { AppShell } from './components/AppShell';
+import { GlobalCallOverlay } from './components/GlobalCallOverlay';
 import { SplashScreen } from './components/BrandMark';
 import { LoadingBlock } from './components/StatusViews';
 import { bindMobileKeyboardClass, listenAndroidBackButton, minimizeOrExitAndroidApp } from './lib/nativeBridge';
@@ -121,9 +123,12 @@ const AppRoutes: React.FC = () => {
 export const App: React.FC = () => (
   <ThemeProvider>
     <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
+      <CallProvider>
+        <BrowserRouter>
+          <AppRoutes />
+          <GlobalCallOverlay />
+        </BrowserRouter>
+      </CallProvider>
     </AuthProvider>
   </ThemeProvider>
 );

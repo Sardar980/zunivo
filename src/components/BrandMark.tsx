@@ -86,20 +86,67 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
   );
 };
 
+/**
+ * Refined geometric metallic signature emblem for Mobeen Digital Solutions
+ */
+const CreatorSignatureEmblem: React.FC = () => (
+  <svg
+    width="26"
+    height="26"
+    viewBox="0 0 32 32"
+    fill="none"
+    aria-hidden="true"
+    className="z-creator-emblem-svg"
+  >
+    <defs>
+      <linearGradient id="mds-metal" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#e2e8f0" />
+        <stop offset="48%" stopColor="#60a5fa" />
+        <stop offset="100%" stopColor="#818cf8" />
+      </linearGradient>
+    </defs>
+    <rect x="2" y="2" width="28" height="28" rx="8" stroke="url(#mds-metal)" strokeWidth="1.6" fill="rgba(59,130,246,0.10)" />
+    <path
+      d="M9 21V11L16 17.5L23 11V21"
+      stroke="url(#mds-metal)"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <circle cx="16" cy="9" r="1.6" fill="#60a5fa" />
+  </svg>
+);
+
+/**
+ * Signature 3D Creator Branding Footer
+ * Positioned at the absolute bottom of the scrolling dashboard and branded views.
+ */
 export const BrandFooter: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
-  <footer className="z-brand-footer" aria-label="ZUNIVO Brand Attribution">
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-      <span className="font-display" style={{ fontWeight: 700, letterSpacing: '0.12em', color: 'var(--text-secondary)' }}>
-        ZUNIVO v1.1.0
-      </span>
-      <span>•</span>
-      <span>One World. Every Connection.</span>
-    </div>
-    {!compact && (
-      <div style={{ letterSpacing: '0.08em', fontWeight: 600, fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-        DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS
+  <footer className={`z-creator-3d-footer ${compact ? 'compact' : ''}`} aria-label="ZUNIVO Creator Attribution">
+    <div className="z-creator-3d-divider" />
+
+    <div className="z-creator-3d-inner">
+      <div className="z-creator-3d-brand-row">
+        <CreatorSignatureEmblem />
+        <span className="z-creator-3d-version">ZUNIVO v2.0.0 • One World. Every Connection.</span>
       </div>
-    )}
+
+      <div className="z-creator-3d-title" data-text="DESIGNED & DEVELOPED BY SARDAR MOBEEN">
+        DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN
+      </div>
+
+      {!compact && (
+        <div className="z-creator-3d-subtitle">
+          CRAFTING DIGITAL EXPERIENCES • CONNECTING THE WORLD
+        </div>
+      )}
+
+      <div className="z-creator-3d-company">
+        <span className="z-creator-3d-dot" />
+        <span>MOBEEN DIGITAL SOLUTIONS</span>
+        <span className="z-creator-3d-dot" />
+      </div>
+    </div>
   </footer>
 );
 
@@ -124,13 +171,16 @@ export const SplashScreen: React.FC = () => (
       style={{
         position: 'absolute',
         bottom: 'calc(28px + var(--safe-bottom))',
-        fontSize: '0.68rem',
-        letterSpacing: '0.12em',
-        color: '#64748b',
-        fontWeight: 600,
+        textAlign: 'center',
+        paddingInline: 16,
       }}
     >
-      DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS
+      <div style={{ fontSize: '0.7rem', letterSpacing: '0.14em', color: '#cbd5e1', fontWeight: 700 }}>
+        DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN
+      </div>
+      <div style={{ fontSize: '0.62rem', letterSpacing: '0.12em', color: '#64748b', marginTop: 3 }}>
+        MOBEEN DIGITAL SOLUTIONS
+      </div>
     </div>
   </div>
 );

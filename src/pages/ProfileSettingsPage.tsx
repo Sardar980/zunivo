@@ -7,14 +7,18 @@ import {
   Copy,
   Download,
   ExternalLink,
+  HardDrive,
+  HelpCircle,
   Image as ImageIcon,
   Laptop,
   Lock,
   LogOut,
   Monitor,
   Moon,
+  Music,
   Palette,
   RotateCcw,
+  Share2,
   Shield,
   ShieldOff,
   Sun,
@@ -28,21 +32,38 @@ import { useTheme, type ThemeMode } from '../contexts/ThemeContext';
 import { callEdgeFunction, supabase } from '../lib/supabase';
 import { getAuthRedirectUrl, validatePassword } from '../lib/authValidation';
 import { getUsernameCooldownInfo, validateHandleStrict } from '../lib/identity';
+import { shareViaNativeSheet } from '../lib/nativeBridge';
 import { ACCENT_THEMES, getWallpaperSurfaceStyle, resolveWallpaperPreset } from '../lib/wallpapers';
 import { BrandFooter, BrandMark } from '../components/BrandMark';
 import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
 import { PhoneVerificationCard } from '../components/PhoneVerificationCard';
+import { SoundStudioPanel } from '../components/SoundStudioPanel';
 import { WallpaperPickerModal, type WallpaperTargetScope } from '../components/WallpaperPickerModal';
 import { EmptyState, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
-import type { AccentTheme, NotificationItem } from '../types/database';
+import type { AccentTheme, NotificationItem, StorageSummary } from '../types/database';
 
-export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings' | 'notifications' }> = ({
+type SettingsTab = 'profile' | 'settings' | 'sounds' | 'notifications' | 'storage' | 'legal';
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
   initialTab = 'profile',
 }) => {
   const { user, profile, refreshProfile, signOutCurrent, signOutAllDevices } = useAuth();
   const { mode, resolved, setMode, appearance, updateAppearance } = useTheme();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<'profile' | 'settings' | 'notifications' | 'legal'>(initialTab);
+  const [tab, setTab] = useState<SettingsTab>(() => {
+    if (typeof window !== 'undefined') {
+      const q = new URLSearchParams(window.location.search).get('tab') as SettingsTab | null;
+      if (q && ['profile', 'settings', 'sounds', 'notifications', 'storage', 'legal'].includes(q)) return q;
+    }
+    return initialTab;
+  });
 
   const [displayName, setDisplayName] = useState(profile?.display_name ?? '');
   const [bio, setBio] = useState(profile?.bio ?? '');
@@ -58,8 +79,10 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
   const [callPrivacy, setCallPrivacy] = useState(profile?.call_privacy ?? 'everyone');
   const [wallpaperScope, setWallpaperScope] = useState<WallpaperTargetScope | null>(null);
 
-  // Avatar upload & username change (14-day cooldown)
+  // Avatar & Cover upload + username change (14-day cooldown)
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [storageSummary, setStorageSummary] = useState<StorageSummary | null>(null);
   const [desiredUsername, setDesiredUsername] = useState(profile?.username ?? '');
   const [usernameStatus, setUsernameStatus] = useState<{ state: 'idle' | 'checking' | 'ok' | 'err'; text: string }>({
     state: 'idle',
@@ -80,7 +103,8 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
   const usernameCooldown = getUsernameCooldownInfo(profile?.username_confirmed, profile?.username_updated_at);
 
   useEffect(() => {
-    setTab(initialTab);
+    const q = typeof window !== 'undefined' ? (new URLSearchParams(window.location.search).get('tab') as SettingsTab | null) : null;
+    setTab(q && ['profile', 'settings', 'sounds', 'notifications', 'storage', 'legal'].includes(q) ? q : initialTab);
   }, [initialTab]);
 
   useEffect(() => {
@@ -99,16 +123,18 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
 
   const loadAccountMeta = useCallback(async () => {
     if (!user?.id) return;
-    const [{ data: devData }, { data: sessData }, { data: notifData }, idRes] = await Promise.all([
+    const [{ data: devData }, { data: sessData }, { data: notifData }, idRes, { data: storData }] = await Promise.all([
       supabase.from('user_devices').select('id,device_name,platform,e2ee_key_fingerprint,last_active_at').eq('user_id', user.id).is('revoked_at', null),
       supabase.from('user_sessions').select('id,user_agent,is_current,last_seen_at').eq('user_id', user.id).is('revoked_at', null).order('last_seen_at', { ascending: false }).limit(20),
       supabase.from('notifications').select('*').eq('recipient_id', user.id).order('created_at', { ascending: false }).limit(40),
       supabase.auth.getUserIdentities(),
+      supabase.rpc('get_my_storage_summary'),
     ]);
     setDevices((devData ?? []) as Array<{ id: string; device_name: string; platform: string; e2ee_key_fingerprint: string | null; last_active_at: string }>);
     setActiveSessions((sessData ?? []) as Array<{ id: string; user_agent: string | null; is_current: boolean; last_seen_at: string }>);
     setNotifications((notifData ?? []) as NotificationItem[]);
     setIdentities((idRes.data?.identities ?? []) as Array<{ id: string; provider: string; identity_data?: Record<string, unknown> }>);
+    if (storData) setStorageSummary(storData as StorageSummary);
   }, [user?.id]);
 
   useEffect(() => {
@@ -185,6 +211,37 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
       }
     }
     setUploadingAvatar(false);
+  };
+
+  const handleCoverUpload = async (file: File | null) => {
+    if (!file || !user?.id) return;
+    if (!file.type.startsWith('image/')) {
+      setStatusMsg('Cover banner must be an image file (PNG, JPG, WebP).');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setStatusMsg('Cover image must be 8 MB or smaller.');
+      return;
+    }
+    setUploadingCover(true);
+    const ext = (file.name.split('.').pop() || 'jpg').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'jpg';
+    const path = `${user.id}/cover_${Date.now()}.${ext}`;
+    const { error: upErr } = await supabase.storage.from('avatars').upload(path, file, { upsert: true });
+    if (upErr) {
+      setUploadingCover(false);
+      setStatusMsg(`Cover upload failed: ${upErr.message}`);
+      return;
+    }
+    const { data: pub } = supabase.storage.from('avatars').getPublicUrl(path);
+    if (pub?.publicUrl) {
+      const { error: updErr } = await supabase.from('profiles').update({ cover_url: pub.publicUrl }).eq('id', user.id);
+      if (updErr) setStatusMsg(`Cover save error: ${updErr.message}`);
+      else {
+        await refreshProfile();
+        setStatusMsg('Profile cover image updated.');
+      }
+    }
+    setUploadingCover(false);
   };
 
   const handleClaimNewUsername = async () => {
@@ -353,9 +410,11 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
       <div className="z-hscroll">
         {([
           { id: 'profile', label: 'Profile & Identity', icon: <User size={14} /> },
-          { id: 'settings', label: 'Privacy, Devices & Security', icon: <Shield size={14} /> },
+          { id: 'settings', label: 'Privacy, Appearance & Security', icon: <Shield size={14} /> },
+          { id: 'sounds', label: 'Sounds & Ringtones', icon: <Music size={14} /> },
           { id: 'notifications', label: 'Notifications', icon: <Bell size={14} /> },
-          { id: 'legal', label: 'About, Privacy Policy & Terms', icon: <Lock size={14} /> },
+          { id: 'storage', label: 'Storage & Socials', icon: <HardDrive size={14} /> },
+          { id: 'legal', label: 'Help, About & Legal', icon: <HelpCircle size={14} /> },
         ] as const).map((t) => (
           <button
             key={t.id}
@@ -377,7 +436,43 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
 
       {tab === 'profile' && profile && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <form onSubmit={handleSaveProfile} className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <form onSubmit={handleSaveProfile} className="z-card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            {/* Customizable Profile Cover Banner */}
+            <div
+              style={{
+                height: 126,
+                position: 'relative',
+                background: profile.cover_url
+                  ? `url(${profile.cover_url}) center/cover no-repeat`
+                  : 'linear-gradient(135deg, rgba(59,130,246,0.32) 0%, rgba(99,102,241,0.22) 55%, rgba(15,23,42,0.88) 100%)',
+                borderBottom: '1px solid var(--border-subtle)',
+              }}
+            >
+              <label
+                className="z-btn z-btn-secondary z-btn-sm"
+                style={{
+                  position: 'absolute',
+                  right: 12,
+                  bottom: 10,
+                  cursor: 'pointer',
+                  fontSize: 11,
+                  background: 'rgba(15,23,42,0.72)',
+                  color: '#f8fafc',
+                  borderColor: 'rgba(255,255,255,0.24)',
+                }}
+              >
+                <Upload size={12} /> {uploadingCover ? 'Uploading...' : 'Change Cover'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  disabled={uploadingCover}
+                  onChange={(e) => handleCoverUpload(e.target.files?.[0] ?? null)}
+                />
+              </label>
+            </div>
+
+            <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
                 <UserAvatar name={profile.display_name} src={profile.avatar_url} size={68} online />
@@ -417,8 +512,22 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
                   >
                     <Copy size={12} /> {copiedId ? 'Copied ID' : 'Copy ZUNIVO ID'}
                   </button>
+                  <button
+                    type="button"
+                    className="z-btn z-btn-ghost z-btn-sm"
+                    onClick={async () => {
+                      const res = await shareViaNativeSheet({
+                        title: `${profile.display_name} (@${profile.username}) on ZUNIVO`,
+                        text: `Connect with me on ZUNIVO! Permanent ID: ${profile.zunivo_uid}`,
+                        url: `${window.location.origin}/u/${encodeURIComponent(profile.username)}`,
+                      });
+                      setStatusMsg(res.shared ? 'Profile link shared via native share sheet.' : 'Share canceled.');
+                    }}
+                  >
+                    <Share2 size={12} /> Share Profile
+                  </button>
                   <Link to={`/u/${encodeURIComponent(profile.username)}`} className="z-btn z-btn-ghost z-btn-sm">
-                    <ExternalLink size={12} /> View Public Profile
+                    <ExternalLink size={12} /> Public Profile
                   </Link>
                 </div>
               </div>
@@ -447,6 +556,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
             <button type="submit" className="z-btn z-btn-primary" style={{ alignSelf: 'flex-start' }}>
               Save Profile Changes
             </button>
+            </div>
           </form>
 
           {/* Username Management with 14-day cooldown */}
@@ -887,16 +997,126 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: 'profile' | 'settings'
         </div>
       )}
 
+      {tab === 'sounds' && user && (
+        <SoundStudioPanel onStatusMessage={(msg) => setStatusMsg(msg)} />
+      )}
+
+      {tab === 'storage' && user && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <HardDrive size={17} style={{ color: 'var(--brand-cobalt-bright)' }} /> Storage &amp; Data Usage
+                </h3>
+                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Real server-verified footprint across your ZUNIVO messages, media attachments, social content, and encrypted backups.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="z-btn z-btn-secondary z-btn-sm"
+                onClick={() => {
+                  try {
+                    localStorage.removeItem('zunivo_frequent_emojis_v2');
+                  } catch {
+                    // ignore
+                  }
+                  void loadAccountMeta();
+                  setStatusMsg('Local UI caches cleared and server storage counters refreshed.');
+                }}
+              >
+                <RotateCcw size={13} /> Clear Local Cache
+              </button>
+            </div>
+
+            <div className="z-grid-3" style={{ gap: 10 }}>
+              <div className="z-card-elevated">
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Total Tracked Storage</div>
+                <div className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800, marginTop: 4 }}>
+                  {formatBytes(storageSummary?.total_tracked_bytes ?? 0)}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  {storageSummary?.chat_media_files ?? 0} media files • {storageSummary?.backups_count ?? 0} backups
+                </div>
+              </div>
+              <div className="z-card-elevated">
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Messaging Activity</div>
+                <div className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800, marginTop: 4 }}>
+                  {storageSummary?.messages_sent ?? 0}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Chat media: {formatBytes(storageSummary?.chat_media_bytes ?? 0)}
+                </div>
+              </div>
+              <div className="z-card-elevated">
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Social Content</div>
+                <div className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800, marginTop: 4 }}>
+                  {(storageSummary?.posts_count ?? 0) + (storageSummary?.clips_count ?? 0) + (storageSummary?.stories_count ?? 0)}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  {storageSummary?.posts_count ?? 0} posts • {storageSummary?.clips_count ?? 0} clips • {storageSummary?.stories_count ?? 0} stories
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Connected External Social Accounts (Official OAuth / Share Sheet Only) */}
+          <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Share2 size={17} style={{ color: 'var(--brand-cobalt-bright)' }} /> Connected External Social Accounts
+                </h3>
+                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: 2 }}>
+                  ZUNIVO only uses official platform OAuth APIs or authorized native share sheets — never third-party password scraping.
+                </p>
+              </div>
+              <Link to="/share-studio" className="z-btn z-btn-primary z-btn-sm">
+                Open Share Studio
+              </Link>
+            </div>
+            <div className="z-grid-2" style={{ gap: 8 }}>
+              {[
+                { name: 'Facebook', status: 'Official Share Flow Active • Graph OAuth requires Meta App Review' },
+                { name: 'Instagram', status: 'Native Android Share Sheet Active • Content Publishing API requires Professional account & Meta Review' },
+                { name: 'TikTok', status: 'Native Share Sheet Active • Direct Post API requires TikTok Developer Audit' },
+                { name: 'YouTube / WhatsApp / Telegram', status: 'Authorized share deep-links & native OS share sheet active' },
+              ].map((p) => (
+                <div key={p.name} className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong>{p.name}</strong>
+                    <span className="z-pill info" style={{ fontSize: 10 }}>Policy-Compliant</span>
+                  </div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>{p.status}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {tab === 'legal' && (
         <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <BrandMark variant="vertical" size={64} showTagline />
           <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong>Brand &amp; Creator Information</strong>
-            <div>Product: ZUNIVO — Global Social Communication Super App (Version 1.4.1)</div>
+            <div>Product: ZUNIVO — Global Social Communication Super App (Version 2.0.0)</div>
             <div>Tagline: One World. Every Connection.</div>
             <div>Creator &amp; Owner: DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS</div>
             <div>Android Package ID: <span className="font-mono">com.mobeendigitalsolutions.zunivo</span></div>
           </div>
+
+          <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <HelpCircle size={14} style={{ color: 'var(--brand-cobalt-bright)' }} /> Help &amp; Support Center
+            </strong>
+            <div><strong>Direct Voice &amp; Video Calls:</strong> Tap the Phone or Video button inside any friend&apos;s chat, Friends Hub, or Public Profile. Calls connect automatically over DTLS-SRTP WebRTC with zero room codes.</div>
+            <div><strong>Push Notifications (Android):</strong> Ensure Android notification permissions are allowed for ZUNIVO and customize categories or Quiet Hours under Notifications &amp; Sounds.</div>
+            <div><strong>End-to-End Encryption:</strong> Direct chats use on-device WebCrypto ECDH P-256 + HKDF-SHA-256 + AES-256-GCM. Compare Safety Numbers from any chat header.</div>
+            <div><strong>Support Contact:</strong> Mobeen Digital Solutions — github.com/Sardar980/zunivo</div>
+          </div>
+
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <h4 style={{ color: 'var(--text-primary)', fontWeight: 700 }}>Privacy Policy Summary</h4>
             <p>

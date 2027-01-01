@@ -15,6 +15,7 @@ import {
   EyeOff,
   FileText,
   Forward,
+  Image as ImageIcon,
   Info,
   KeyRound,
   Lock,
@@ -29,6 +30,7 @@ import {
   Search,
   Send,
   ShieldAlert,
+  Smile,
   Square,
   Star,
   Trash2,
@@ -37,8 +39,9 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useCall } from '../contexts/CallContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { supabase } from '../lib/supabase';
 import { fetchPublicProfilesMap } from '../lib/identity';
@@ -53,6 +56,7 @@ import {
   encryptMessageText,
 } from '../lib/e2ee';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { EmojiPickerPopover, QUICK_REACTIONS } from '../components/EmojiPickerPopover';
 import { ReportModal } from '../components/ReportModal';
 import { WallpaperPickerModal } from '../components/WallpaperPickerModal';
 import { EmptyState, LoadingBlock, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
@@ -70,8 +74,11 @@ type PendingConfirm =
 
 export const ChatsPage: React.FC = () => {
   const { user, profile, e2eeKeys, deviceId } = useAuth();
+  const { startDirectCall, startGroupCall } = useCall();
   const { resolved, appearance } = useTheme();
-  const navigate = useNavigate();
+  const [composerEmojiOpen, setComposerEmojiOpen] = useState(false);
+  const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
+  const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [starredConvIds, setStarredConvIds] = useState<Set<string>>(new Set());
@@ -1039,6 +1046,50 @@ export const ChatsPage: React.FC = () => {
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="z-btn-icon"
+                  onClick={async () => {
+                    if (activeConv.type === 'direct') {
+                      const peer = activeConv.participants?.find((p) => p.user_id !== user.id);
+                      if (!peer?.profile) return;
+                      const res = await startDirectCall(peer.profile, 'voice');
+                      if (!res.ok && res.error) setFeedback({ type: 'danger', text: res.error });
+                    } else {
+                      const peers = (activeConv.participants ?? [])
+                        .filter((p) => p.user_id !== user.id && p.profile)
+                        .map((p) => p.profile!);
+                      const res = await startGroupCall(peers, 'voice', activeConv.title ?? 'Group Call', activeConv.id);
+                      if (!res.ok && res.error) setFeedback({ type: 'danger', text: res.error });
+                    }
+                  }}
+                  title="Direct Voice Call"
+                  aria-label="Direct Voice Call"
+                >
+                  <Phone size={17} />
+                </button>
+                <button
+                  type="button"
+                  className="z-btn-icon"
+                  onClick={async () => {
+                    if (activeConv.type === 'direct') {
+                      const peer = activeConv.participants?.find((p) => p.user_id !== user.id);
+                      if (!peer?.profile) return;
+                      const res = await startDirectCall(peer.profile, 'video');
+                      if (!res.ok && res.error) setFeedback({ type: 'danger', text: res.error });
+                    } else {
+                      const peers = (activeConv.participants ?? [])
+                        .filter((p) => p.user_id !== user.id && p.profile)
+                        .map((p) => p.profile!);
+                      const res = await startGroupCall(peers, 'video', activeConv.title ?? 'Group Video Call', activeConv.id);
+                      if (!res.ok && res.error) setFeedback({ type: 'danger', text: res.error });
+                    }
+                  }}
+                  title="Direct Video Call"
+                  aria-label="Direct Video Call"
+                >
+                  <Video size={17} />
+                </button>
                 <button type="button" className="z-btn-icon" onClick={() => setWallpaperOpen(true)} title="Chat Wallpaper" aria-label="Change chat wallpaper">
                   <Palette size={17} />
                 </button>
@@ -1119,6 +1170,7 @@ export const ChatsPage: React.FC = () => {
                           alignSelf: isMine ? 'flex-end' : 'flex-start',
                           maxWidth: 'min(84%, 520px)',
                           minWidth: 0,
+                          position: 'relative',
                         }}
                       >
                         <div
@@ -1199,14 +1251,25 @@ export const ChatsPage: React.FC = () => {
                           </div>
                         )}
 
-                        {/* Message Actions Bar */}
-                        <div style={{ display: 'flex', gap: 3, marginTop: 3, flexWrap: 'wrap', opacity: 0.88 }}>
+                        {/* Message Actions Bar with Quick Reactions & Full Emoji Picker */}
+                        <div style={{ display: 'flex', gap: 3, marginTop: 3, flexWrap: 'wrap', opacity: 0.9, alignItems: 'center' }}>
                           {!m.deleted_for_everyone_at && (
                             <>
                               <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => setReplyTo(m)} title="Reply"><Reply size={12} /></button>
                               <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => setForwardMsg(m)} title="Forward message"><Forward size={12} /></button>
-                              <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleReact(m.id, '👍')} title="React">👍</button>
-                              <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleReact(m.id, '❤️')} title="Love">❤️</button>
+                              {QUICK_REACTIONS.slice(0, 4).map((em) => (
+                                <button key={em} type="button" className="z-btn-ghost" style={{ fontSize: 12, padding: '1px 4px' }} onClick={() => handleReact(m.id, em)} title={`React ${em}`}>{em}</button>
+                              ))}
+                              <button
+                                type="button"
+                                className="z-btn-ghost"
+                                style={{ fontSize: 11, padding: '2px 5px' }}
+                                onClick={() => setReactPickerMsgId((cur) => (cur === m.id ? null : m.id))}
+                                title="More emoji reactions"
+                                aria-label="More emoji reactions"
+                              >
+                                <Smile size={12} />
+                              </button>
                               <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => { navigator.clipboard?.writeText(text); setFeedback({ type: 'info', text: 'Copied to clipboard.' }); }} title="Copy"><Copy size={12} /></button>
                               <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handlePinMessage(m)} title={m.is_pinned ? 'Unpin' : 'Pin'}><Pin size={12} /></button>
                               <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleStarMessage(m.id)} title={starredMsgIds.has(m.id) ? 'Unstar' : 'Star'}><Star size={12} /></button>
@@ -1236,6 +1299,19 @@ export const ChatsPage: React.FC = () => {
                             <EyeOff size={12} />
                           </button>
                         </div>
+
+                        {reactPickerMsgId === m.id && (
+                          <div style={{ marginTop: 6 }}>
+                            <EmojiPickerPopover
+                              title="React to Message"
+                              onSelect={(em) => {
+                                setReactPickerMsgId(null);
+                                void handleReact(m.id, em);
+                              }}
+                              onClose={() => setReactPickerMsgId(null)}
+                            />
+                          </div>
+                        )}
                       </div>
                     );
                   })
@@ -1253,6 +1329,17 @@ export const ChatsPage: React.FC = () => {
               </div>
             )}
 
+            {/* Composer Emoji Popover */}
+            {composerEmojiOpen && (
+              <div style={{ padding: '6px 10px', background: 'var(--bg-surface)', borderTop: '1px solid var(--border-subtle)' }}>
+                <EmojiPickerPopover
+                  title="Insert Emoji"
+                  onSelect={(em) => setComposerText((prev) => `${prev}${em}`)}
+                  onClose={() => setComposerEmojiOpen(false)}
+                />
+              </div>
+            )}
+
             {/* Keyboard-aware Composer */}
             <form
               onSubmit={handleSendMessage}
@@ -1266,6 +1353,16 @@ export const ChatsPage: React.FC = () => {
               }}
             >
               <input ref={fileInputRef} type="file" hidden onChange={handleFileUpload} accept="image/*,video/*,.pdf,.doc,.docx,.txt,.zip" />
+              <button
+                type="button"
+                className="z-btn-icon"
+                onClick={() => setComposerEmojiOpen((v) => !v)}
+                title="Insert emoji"
+                aria-label="Open emoji picker"
+                style={{ color: composerEmojiOpen ? 'var(--brand-cobalt-bright)' : undefined }}
+              >
+                <Smile size={18} />
+              </button>
               <button type="button" className="z-btn-icon" onClick={() => fileInputRef.current?.click()} title="Attach image, video, PDF or file" aria-label="Attach file">
                 <Paperclip size={18} />
               </button>
@@ -1326,33 +1423,115 @@ export const ChatsPage: React.FC = () => {
                     type="button"
                     className="z-btn z-btn-secondary z-btn-sm"
                     onClick={async () => {
-                      const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'voice_1to1' });
-                      if (error) setFeedback({ type: 'danger', text: error.message });
-                      else {
-                        const callRec = data as { id?: string; room_code: string };
-                        if (callRec.id) void dispatchVerifiedNotification({ eventType: 'call_incoming', callId: callRec.id });
-                        navigate(`/calls?room=${encodeURIComponent(callRec.room_code)}`);
-                      }
+                      if (!peer.profile) return;
+                      const res = await startDirectCall(peer.profile, 'voice');
+                      if (!res.ok && res.error) setFeedback({ type: 'danger', text: res.error });
                     }}
                   >
                     <Phone size={13} /> Voice
                   </button>
                   <button
                     type="button"
-                    className="z-btn z-btn-secondary z-btn-sm"
+                    className="z-btn z-btn-primary z-btn-sm"
                     onClick={async () => {
-                      const { data, error } = await supabase.rpc('start_direct_call', { p_target_id: peer.user_id, p_call_type: 'video_1to1' });
-                      if (error) setFeedback({ type: 'danger', text: error.message });
-                      else {
-                        const callRec = data as { id?: string; room_code: string };
-                        if (callRec.id) void dispatchVerifiedNotification({ eventType: 'call_incoming', callId: callRec.id });
-                        navigate(`/calls?room=${encodeURIComponent(callRec.room_code)}`);
-                      }
+                      if (!peer.profile) return;
+                      const res = await startDirectCall(peer.profile, 'video');
+                      if (!res.ok && res.error) setFeedback({ type: 'danger', text: res.error });
                     }}
                   >
                     <Video size={13} /> Video
                   </button>
                 </div>
+              </div>
+            );
+          })()}
+
+          {/* Group Administration Panel */}
+          {activeConv.type === 'group' && (
+            <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 'var(--text-xs)' }}>
+              <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Users size={14} style={{ color: 'var(--brand-cobalt-bright)' }} /> Group Members ({activeConv.participants?.length ?? 0})
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
+                {(activeConv.participants ?? []).map((p) => {
+                  const canAdmin = myActiveParticipant?.role === 'owner' || myActiveParticipant?.role === 'admin';
+                  return (
+                    <div key={p.user_id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <UserAvatar name={p.profile?.display_name ?? 'Member'} src={p.profile?.avatar_url} size={24} />
+                        <span className="truncate">{p.profile?.display_name ?? 'Member'}</span>
+                        <span className="z-pill" style={{ fontSize: 9.5, padding: '1px 5px', textTransform: 'capitalize' }}>{p.role}</span>
+                      </div>
+                      {canAdmin && p.user_id !== user.id && p.role !== 'owner' && (
+                        <button
+                          type="button"
+                          className="z-btn z-btn-ghost z-btn-sm"
+                          style={{ padding: '2px 6px', fontSize: 10 }}
+                          onClick={async () => {
+                            const nextRole = p.role === 'admin' ? 'member' : 'admin';
+                            await supabase
+                              .from('conversation_participants')
+                              .update({ role: nextRole })
+                              .eq('conversation_id', activeConv.id)
+                              .eq('user_id', p.user_id);
+                            setFeedback({ type: 'success', text: `Updated ${p.profile?.display_name ?? 'member'} to ${nextRole}.` });
+                            void loadConversations();
+                          }}
+                        >
+                          {p.role === 'admin' ? 'Demote' : 'Make Admin'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Shared Media Gallery */}
+          {(() => {
+            const mediaMsgs = messages.filter((m) => !m.deleted_for_everyone_at && m.media_url);
+            return (
+              <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 'var(--text-xs)' }}>
+                <button
+                  type="button"
+                  onClick={() => setMediaGalleryOpen((v) => !v)}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 700, width: '100%' }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <ImageIcon size={14} style={{ color: 'var(--brand-cobalt-bright)' }} /> Media &amp; Docs Gallery ({mediaMsgs.length})
+                  </span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{mediaGalleryOpen ? 'Hide' : 'View'}</span>
+                </button>
+                {mediaGalleryOpen && (
+                  mediaMsgs.length === 0 ? (
+                    <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>No shared photos, videos, audio, or documents in this chat yet.</div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+                      {mediaMsgs.slice(-12).map((mm) =>
+                        mm.message_type === 'image' ? (
+                          <a key={mm.id} href={mm.media_url!} target="_blank" rel="noreferrer">
+                            <img src={mm.media_url!} alt={mm.media_filename ?? 'Photo'} style={{ width: '100%', height: 64, objectFit: 'cover', borderRadius: 8 }} />
+                          </a>
+                        ) : (
+                          <a
+                            key={mm.id}
+                            href={mm.media_url!}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="z-card"
+                            style={{ padding: 6, height: 64, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, fontSize: 10 }}
+                          >
+                            <FileText size={16} />
+                            <span className="truncate" style={{ maxWidth: '100%' }}>{mm.media_filename || mm.message_type}</span>
+                          </a>
+                        ),
+                      )}
+                    </div>
+                  )
+                )}
               </div>
             );
           })()}

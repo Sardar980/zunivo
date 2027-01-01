@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Phone,
   Settings,
+  Share2,
   ShieldAlert,
   UserMinus,
   UserPlus,
@@ -16,7 +17,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useCall } from '../contexts/CallContext';
 import { supabase } from '../lib/supabase';
+import { shareViaNativeSheet } from '../lib/nativeBridge';
 import { BrandFooter } from '../components/BrandMark';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ReportModal } from '../components/ReportModal';
@@ -34,6 +37,7 @@ interface PublicProfileDetail extends PublicProfile {
 export const PublicProfilePage: React.FC = () => {
   const { identifier } = useParams<{ identifier: string }>();
   const { user } = useAuth();
+  const { startDirectCall } = useCall();
   const navigate = useNavigate();
 
   const [profileData, setProfileData] = useState<PublicProfileDetail | null>(null);
@@ -113,10 +117,22 @@ export const PublicProfilePage: React.FC = () => {
         </div>
       )}
 
-      <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-          <UserAvatar name={profileData.display_name} src={profileData.avatar_url} size={76} online={profileData.is_online} />
-          <div style={{ flex: 1, minWidth: 200 }}>
+      <div className="z-card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div
+          style={{
+            height: 140,
+            background: profileData.cover_url
+              ? `url(${profileData.cover_url}) center/cover no-repeat`
+              : 'linear-gradient(135deg, rgba(59,130,246,0.32) 0%, rgba(99,102,241,0.22) 55%, rgba(15,23,42,0.88) 100%)',
+            borderBottom: '1px solid var(--border-subtle)',
+          }}
+        />
+        <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginTop: -46 }}>
+          <div style={{ padding: 3, borderRadius: '999px', background: 'var(--bg-surface)', boxShadow: 'var(--shadow-md)' }}>
+            <UserAvatar name={profileData.display_name} src={profileData.avatar_url} size={78} online={profileData.is_online} />
+          </div>
+          <div style={{ flex: 1, minWidth: 200, paddingTop: 28 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <h1 className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>
                 {profileData.display_name}
@@ -139,6 +155,23 @@ export const PublicProfilePage: React.FC = () => {
                 }}
               >
                 <Copy size={13} /> {copied ? 'Copied' : 'Copy ID'}
+              </button>
+              <button
+                type="button"
+                className="z-btn z-btn-ghost z-btn-sm"
+                onClick={async () => {
+                  const res = await shareViaNativeSheet({
+                    title: `${profileData.display_name} (@${profileData.username}) on ZUNIVO`,
+                    text: `Connect with ${profileData.display_name} on ZUNIVO (${profileData.zunivo_uid})`,
+                    url: `${window.location.origin}/u/${encodeURIComponent(profileData.username)}`,
+                  });
+                  setFeedback({
+                    type: res.shared ? 'success' : 'info',
+                    text: res.shared ? 'Profile link shared.' : 'Share canceled.',
+                  });
+                }}
+              >
+                <Share2 size={13} /> Share Profile
               </button>
               <span className="z-pill">{profileData.friends_count} Friends</span>
               <span className="z-pill">{profileData.followers_count} Followers</span>
@@ -270,37 +303,23 @@ export const PublicProfilePage: React.FC = () => {
                     onClick={async () => {
                       setBusy(true);
                       setFeedback(null);
-                      const { data, error } = await supabase.rpc('start_direct_call', {
-                        p_target_id: profileData.id,
-                        p_call_type: 'voice_1to1',
-                      });
+                      const res = await startDirectCall(profileData, 'voice');
                       setBusy(false);
-                      if (error) setFeedback({ type: 'danger', text: error.message });
-                      else {
-                        const code = (data as { room_code?: string } | null)?.room_code;
-                        navigate(code ? `/calls?room=${encodeURIComponent(code)}&autostart=1` : '/calls');
-                      }
+                      if (!res.ok && res.error) setFeedback({ type: 'danger', text: res.error });
                     }}
                   >
                     <Phone size={14} /> Voice Call
                   </button>
                   <button
                     type="button"
-                    className="z-btn z-btn-secondary z-btn-sm"
+                    className="z-btn z-btn-primary z-btn-sm"
                     disabled={busy}
                     onClick={async () => {
                       setBusy(true);
                       setFeedback(null);
-                      const { data, error } = await supabase.rpc('start_direct_call', {
-                        p_target_id: profileData.id,
-                        p_call_type: 'video_1to1',
-                      });
+                      const res = await startDirectCall(profileData, 'video');
                       setBusy(false);
-                      if (error) setFeedback({ type: 'danger', text: error.message });
-                      else {
-                        const code = (data as { room_code?: string } | null)?.room_code;
-                        navigate(code ? `/calls?room=${encodeURIComponent(code)}&autostart=1` : '/calls');
-                      }
+                      if (!res.ok && res.error) setFeedback({ type: 'danger', text: res.error });
                     }}
                   >
                     <Video size={14} /> Video Call
@@ -325,6 +344,7 @@ export const PublicProfilePage: React.FC = () => {
               )}
             </>
           )}
+        </div>
         </div>
       </div>
 
