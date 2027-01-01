@@ -5,6 +5,7 @@ import {
   buildTextBeeOtpMessage,
   DEFAULT_TEXTBEE_BASE_URL,
   maskPhoneForLog,
+  normalizePhoneToE164,
   redactSecrets,
   resolveTextBeeEndpoint,
   sendTextBeeSms,
@@ -187,17 +188,42 @@ describe('ZUNIVO Official TextBee REST API Integration (Mocked)', () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it('maps new TextBee timeout/auth/rate-limit error codes to safe frontend messages', () => {
+  it('maps TextBee timeout/auth/rate-limit/device-offline error codes to safe frontend messages', () => {
     expect(formatFriendlyPhoneOtpError('SMS_PROVIDER_TIMEOUT')).toContain('timed out');
     expect(formatFriendlyPhoneOtpError('SMS_PROVIDER_AUTH_FAILED')).not.toContain('TEXTBEE_API_KEY');
     expect(formatFriendlyPhoneOtpError('SMS_PROVIDER_RATE_LIMITED')).toContain('limit');
+    expect(formatFriendlyPhoneOtpError('SMS_GATEWAY_DEVICE_OFFLINE')).toContain('SIM');
+  });
+
+  it('detects offline gateway / SIM failures and redacts recipient phone numbers from upstream errors', async () => {
+    const logs: SafeLogEntry[] = [];
+    const mockFetch = vi.fn(async () =>
+      new Response(JSON.stringify({ message: `Device offline for recipient ${PK_PHONE}` }), { status: 400 }),
+    );
+
+    const result = await sendTextBeeSms({
+      apiKey: MOCK_API_KEY,
+      recipientE164: PK_PHONE,
+      message: buildTextBeeOtpMessage(MOCK_OTP),
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      logger: (e) => logs.push(e),
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errorCode).toBe('SMS_GATEWAY_DEVICE_OFFLINE');
+      expect(result.httpStatus).toBe(503);
+      expect(result.message).not.toContain(PK_PHONE);
+      expect(result.message).not.toContain(MOCK_API_KEY);
+    }
+    expect(JSON.stringify(logs)).not.toContain(PK_PHONE);
   });
 });
 
-describe('ZUNIVO Pakistan (+92) E.164 Phone Number Handling', () => {
+describe('ZUNIVO Pakistan (+92) & International E.164 Phone Number Handling', () => {
   const pk = COUNTRIES.find((c) => c.code === 'PK')!;
 
-  it('normalizes local, spaced, dashed, and pasted +92 / 0092 / 92 Pakistan mobile formats', () => {
+  it('normalizes local, spaced, dashed, and pasted +92 / 0092 / 92 Pakistan mobile formats on frontend', () => {
     expect(formatPhoneToE164(pk, '0300 1234567')).toEqual({ valid: true, e164: '+923001234567' });
     expect(formatPhoneToE164(pk, '300-123-4567')).toEqual({ valid: true, e164: '+923001234567' });
     expect(formatPhoneToE164(pk, '+92 300 1234567')).toEqual({ valid: true, e164: '+923001234567' });
@@ -205,9 +231,23 @@ describe('ZUNIVO Pakistan (+92) E.164 Phone Number Handling', () => {
     expect(formatPhoneToE164(pk, '923001234567')).toEqual({ valid: true, e164: '+923001234567' });
   });
 
-  it('rejects malformed, too-short, and too-long Pakistan phone inputs', () => {
+  it('rejects malformed, non-mobile, too-short, and too-long Pakistan phone inputs on frontend', () => {
     expect(formatPhoneToE164(pk, '03001234').valid).toBe(false);
     expect(formatPhoneToE164(pk, '0300123456789').valid).toBe(false);
+    expect(formatPhoneToE164(pk, '1234567890').valid).toBe(false);
     expect(formatPhoneToE164(pk, '').valid).toBe(false);
+  });
+
+  it('normalizes Pakistan & international numbers accurately on backend normalizePhoneToE164', () => {
+    expect(normalizePhoneToE164('0300-1234567')).toEqual({ valid: true, e164: '+923001234567' });
+    expect(normalizePhoneToE164('+92 0300 1234567')).toEqual({ valid: true, e164: '+923001234567' });
+    expect(normalizePhoneToE164('00923001234567')).toEqual({ valid: true, e164: '+923001234567' });
+    expect(normalizePhoneToE164('923001234567')).toEqual({ valid: true, e164: '+923001234567' });
+    expect(normalizePhoneToE164('3001234567', 'PK')).toEqual({ valid: true, e164: '+923001234567' });
+    expect(normalizePhoneToE164('+44 7700 900123')).toEqual({ valid: true, e164: '+447700900123' });
+    expect(normalizePhoneToE164('0014155550199')).toEqual({ valid: true, e164: '+14155550199' });
+    expect(normalizePhoneToE164('+920001234567').valid).toBe(false);
+    expect(normalizePhoneToE164('+921234567890').valid).toBe(false);
+    expect(normalizePhoneToE164('abc123').valid).toBe(false);
   });
 });

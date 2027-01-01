@@ -1,6 +1,66 @@
 export const DEFAULT_TEXTBEE_BASE_URL = "https://api.textbee.dev/api/v1";
 export const DEFAULT_TEXTBEE_TIMEOUT_MS = 12_000;
 export const E164_REGEX = /^\+[1-9]\d{6,14}$/;
+export const PK_MOBILE_E164_REGEX = /^\+923\d{9}$/;
+
+export interface NormalizedPhoneResult {
+  valid: boolean;
+  e164: string;
+  error?: string;
+}
+
+/**
+ * Normalizes Pakistan (+92) local/pasted mobile formats and validates international E.164 numbers.
+ */
+export function normalizePhoneToE164(rawPhone: string, countryCode?: string | null): NormalizedPhoneResult {
+  let cleaned = String(rawPhone ?? "").trim().replace(/[\s\-().]/g, "");
+  if (!cleaned) {
+    return {
+      valid: false,
+      e164: "",
+      error: "Provide a valid international phone number in E.164 format (e.g. +923001234567).",
+    };
+  }
+
+  // Convert 00 international prefix to +
+  if (cleaned.startsWith("00")) {
+    cleaned = `+${cleaned.slice(2)}`;
+  }
+
+  const upperCountry = (countryCode ?? "").trim().toUpperCase();
+
+  // Pakistan (+92) normalization:
+  // Supports "+923001234567", "+9203001234567", "923001234567", "03001234567", and "3001234567" (when PK)
+  if (cleaned.startsWith("+9203") && cleaned.length === 14) {
+    cleaned = `+92${cleaned.slice(4)}`;
+  } else if (/^9203\d{9}$/.test(cleaned)) {
+    cleaned = `+92${cleaned.slice(3)}`;
+  } else if (/^923\d{9}$/.test(cleaned)) {
+    cleaned = `+${cleaned}`;
+  } else if (/^03\d{9}$/.test(cleaned)) {
+    cleaned = `+92${cleaned.slice(1)}`;
+  } else if (upperCountry === "PK" && /^3\d{9}$/.test(cleaned)) {
+    cleaned = `+92${cleaned}`;
+  }
+
+  if (!E164_REGEX.test(cleaned)) {
+    return {
+      valid: false,
+      e164: cleaned,
+      error: "Provide a valid international phone number in E.164 format (e.g. +923001234567).",
+    };
+  }
+
+  if (cleaned.startsWith("+92") && !PK_MOBILE_E164_REGEX.test(cleaned)) {
+    return {
+      valid: false,
+      e164: cleaned,
+      error: "Pakistan mobile numbers must be in +923XXXXXXXXX format (10 digits starting with 3 after +92).",
+    };
+  }
+
+  return { valid: true, e164: cleaned };
+}
 
 export interface SafeLogEntry {
   level: "info" | "warn" | "error";
@@ -44,6 +104,7 @@ export type SendTextBeeSmsResult =
         | "INVALID_PHONE"
         | "SMS_PROVIDER_TIMEOUT"
         | "SMS_GATEWAY_UNREACHABLE"
+        | "SMS_GATEWAY_DEVICE_OFFLINE"
         | "SMS_PROVIDER_AUTH_FAILED"
         | "SMS_PROVIDER_RATE_LIMITED"
         | "SMS_GATEWAY_REJECTED";
@@ -86,6 +147,24 @@ const defaultLogger: SafeLogger = (entry) => {
   else if (entry.level === "warn") console.warn(serialized);
   else console.info(serialized);
 };
+
+function isDeviceOrSimFailure(httpStatus: number, detailLower: string): boolean {
+  if (httpStatus === 503) return true;
+  const indicators = [
+    "offline",
+    "no active device",
+    "device not found",
+    "device is not",
+    "disconnected",
+    "fcm",
+    "sim ",
+    "sim card",
+    "no sim",
+    "carrier",
+    "gateway unavailable",
+  ];
+  return indicators.some((kw) => detailLower.includes(kw));
+}
 
 export async function sendTextBeeSms(params: SendTextBeeSmsParams): Promise<SendTextBeeSmsResult> {
   const endpoint = resolveTextBeeEndpoint(params.baseUrl, params.deviceId);
@@ -184,7 +263,8 @@ export async function sendTextBeeSms(params: SendTextBeeSmsParams): Promise<Send
 
   if (!res.ok) {
     const rawDetail = String(parsedBody?.message || parsedBody?.error || rawBody || "").slice(0, 180);
-    const safeDetail = redactSecrets(rawDetail, [apiKey, params.message]);
+    const safeDetail = redactSecrets(rawDetail, [apiKey, params.message, recipient]);
+    const lowerDetail = rawDetail.toLowerCase();
 
     if (res.status === 401 || res.status === 403) {
       logger({
@@ -225,6 +305,28 @@ export async function sendTextBeeSms(params: SendTextBeeSmsParams): Promise<Send
         durationMs,
         errorCode: "SMS_PROVIDER_RATE_LIMITED",
         message: "TextBee SMS daily or rate limit reached. Please try again later.",
+      };
+    }
+
+    if (isDeviceOrSimFailure(res.status, lowerDetail)) {
+      logger({
+        level: "error",
+        event: "sms_gateway_device_or_sim_failure",
+        provider: "textbee",
+        endpoint,
+        recipient: maskedRecipient,
+        httpStatus: res.status,
+        durationMs,
+        errorCode: "SMS_GATEWAY_DEVICE_OFFLINE",
+      });
+      return {
+        ok: false,
+        httpStatus: 503,
+        endpoint,
+        durationMs,
+        errorCode: "SMS_GATEWAY_DEVICE_OFFLINE",
+        message:
+          "ZUNIVO SMS Gateway phone is offline or its SIM could not send SMS. Confirm the Android gateway device is online with active SIM signal and retry.",
       };
     }
 

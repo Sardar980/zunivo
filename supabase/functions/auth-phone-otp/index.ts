@@ -3,8 +3,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   buildTextBeeOtpMessage,
   DEFAULT_TEXTBEE_TIMEOUT_MS,
-  E164_REGEX,
   maskPhoneForLog,
+  normalizePhoneToE164,
   redactSecrets,
   resolveTextBeeEndpoint,
   sendTextBeeSms,
@@ -22,8 +22,44 @@ const MAX_VERIFY_ATTEMPTS = 5;
 const MAX_SENDS_PER_PHONE_HOUR = 5;
 const MAX_SENDS_PER_IP_HOUR = 15;
 
+const ROUTING_LIMITATION_NOTE =
+  "SMS delivery runs via the ZUNIVO TextBee Android SMS Gateway (Pakistan carrier SIM). Pakistan (+92) mobile numbers are primary; international SMS delivery depends on carrier routing and roaming support and is not guaranteed globally. Email + Password and Google Sign-In remain available worldwide.";
+
 type OtpPurpose = "auth" | "verify_phone" | "change_phone";
 type GatewayMode = "auto" | "textbee" | "capcom6" | "traccar" | "generic";
+
+interface LimitCheckResult {
+  allowed?: boolean;
+  error?: string;
+  retry_after_sec?: number;
+}
+
+interface ActiveChallengeResult {
+  found?: boolean;
+  error?: string;
+  id?: string;
+  code_hash?: string;
+  attempts?: number;
+  max_attempts?: number;
+  purpose?: string;
+  user_id?: string | null;
+  provider?: string;
+  attempts_remaining?: number;
+}
+
+interface FailedAttemptResult {
+  ok?: boolean;
+  attempts_remaining?: number;
+  invalidated?: boolean;
+}
+
+interface ConsumeChallengeResult {
+  consumed?: boolean;
+  error?: string;
+  id?: string;
+  purpose?: string;
+  provider?: string;
+}
 
 function jsonResponse(payload: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -227,11 +263,14 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({
         configured: Boolean(activeProvider),
         activeProvider,
+        version: "4.0.0",
+        routingNote: ROUTING_LIMITATION_NOTE,
         policy: {
           expirySec: OTP_EXPIRY_SEC,
           cooldownSec: RESEND_COOLDOWN_SEC,
           maxAttempts: MAX_VERIFY_ATTEMPTS,
           maxSendsPerPhoneHour: MAX_SENDS_PER_PHONE_HOUR,
+          maxSendsPerIpHour: MAX_SENDS_PER_IP_HOUR,
         },
         providers: [
           {
@@ -261,19 +300,23 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const phone = String(body.phone ?? "").replace(/[\s\-()]/g, "");
+    const phoneNorm = normalizePhoneToE164(
+      String(body.phone ?? ""),
+      typeof body.countryCode === "string" ? body.countryCode : null,
+    );
     const code = String(body.code ?? "").trim();
 
-    if (!E164_REGEX.test(phone)) {
+    if (!phoneNorm.valid) {
       return jsonResponse(
         {
           error: "INVALID_PHONE",
-          message: "Provide a valid international phone number in E.164 format (e.g. +923001234567).",
+          message: phoneNorm.error ?? "Provide a valid international phone number in E.164 format (e.g. +923001234567).",
         },
         400,
       );
     }
 
+    const phone = phoneNorm.e164;
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
     const otpSecret = Deno.env.get("PHONE_OTP_HMAC_SECRET") || serviceRole;
@@ -352,7 +395,14 @@ Deno.serve(async (req: Request) => {
         .eq("id", userId);
 
       if (profErr) {
-        return { ok: false, error: profErr.message };
+        if (profErr.code === "23505") {
+          return {
+            ok: false,
+            conflict: true,
+            error: "This phone number is already linked to another ZUNIVO account.",
+          };
+        }
+        return { ok: false, error: "Could not update verified phone number on profile." };
       }
 
       await admin
@@ -448,70 +498,44 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      // DB-backed 60-second resend cooldown per phone (cannot be bypassed across isolates)
-      const now = Date.now();
-      const cooldownCutoff = new Date(now - RESEND_COOLDOWN_SEC * 1000).toISOString();
-      const { data: recentPhone } = await admin
-        .schema("private")
-        .from("phone_otp_challenges")
-        .select("created_at")
-        .eq("phone_e164", phone)
-        .gt("created_at", cooldownCutoff)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      // DB-backed cooldown & hourly rate-limit check via service_role-only RPC (private schema stays private)
+      const { data: limitData, error: limitErr } = await admin.rpc("phone_otp_check_send_limits", {
+        p_phone_e164: phone,
+        p_ip_hash: clientIpHash,
+        p_cooldown_sec: RESEND_COOLDOWN_SEC,
+        p_max_per_phone_hour: MAX_SENDS_PER_PHONE_HOUR,
+        p_max_per_ip_hour: MAX_SENDS_PER_IP_HOUR,
+      });
 
-      if (recentPhone?.created_at) {
-        const elapsed = Math.floor((now - Date.parse(recentPhone.created_at)) / 1000);
-        const retryAfterSec = Math.max(1, RESEND_COOLDOWN_SEC - elapsed);
-        logAuthOtpEvent("warn", { event: "otp_send_cooldown", phone: maskedPhone, purpose, retryAfterSec });
+      if (limitErr) {
+        logAuthOtpEvent("error", { event: "otp_limit_rpc_failed", phone: maskedPhone, code: limitErr.code });
+        return jsonResponse(
+          { error: "CHALLENGE_STORAGE_FAILED", message: "Could not verify SMS rate-limit state." },
+          500,
+        );
+      }
+
+      const limitRes = (limitData ?? {}) as LimitCheckResult;
+      if (limitRes.allowed === false) {
+        const retryAfterSec = Math.max(1, Number(limitRes.retry_after_sec ?? RESEND_COOLDOWN_SEC));
+        const isCooldown = limitRes.error === "COOLDOWN_ACTIVE";
+        logAuthOtpEvent("warn", {
+          event: isCooldown ? "otp_send_cooldown" : "otp_send_rate_limited",
+          phone: maskedPhone,
+          purpose,
+          retryAfterSec,
+        });
         return jsonResponse(
           {
-            error: "COOLDOWN_ACTIVE",
+            error: isCooldown ? "COOLDOWN_ACTIVE" : "RATE_LIMITED",
             retryAfterSec,
-            message: `Please wait ${retryAfterSec}s before requesting another SMS code.`,
+            message: isCooldown
+              ? `Please wait ${retryAfterSec}s before requesting another SMS code.`
+              : "Too many SMS verification requests. Please wait before trying again.",
           },
           429,
         );
       }
-
-      // DB-backed hourly abuse caps (per phone and per hashed IP)
-      const hourAgo = new Date(now - 60 * 60 * 1000).toISOString();
-      const [{ count: phoneHourCount }, { count: ipHourCount }] = await Promise.all([
-        admin
-          .schema("private")
-          .from("phone_otp_challenges")
-          .select("id", { count: "exact", head: true })
-          .eq("phone_e164", phone)
-          .gt("created_at", hourAgo),
-        admin
-          .schema("private")
-          .from("phone_otp_challenges")
-          .select("id", { count: "exact", head: true })
-          .eq("ip_hash", clientIpHash)
-          .gt("created_at", hourAgo),
-      ]);
-
-      if ((phoneHourCount ?? 0) >= MAX_SENDS_PER_PHONE_HOUR || (ipHourCount ?? 0) >= MAX_SENDS_PER_IP_HOUR) {
-        logAuthOtpEvent("warn", { event: "otp_send_rate_limited", phone: maskedPhone, purpose });
-        return jsonResponse(
-          {
-            error: "RATE_LIMITED",
-            retryAfterSec: 300,
-            message: "Too many SMS verification requests. Please wait before trying again.",
-          },
-          429,
-        );
-      }
-
-      // Invalidate any prior unconsumed active OTPs for this phone (anti-replay)
-      await admin
-        .schema("private")
-        .from("phone_otp_challenges")
-        .update({ invalidated_at: new Date().toISOString() })
-        .eq("phone_e164", phone)
-        .is("consumed_at", null)
-        .is("invalidated_at", null);
 
       // Provider 1 (Primary Free-First): Official TextBee REST API
       if (hasTextBee) {
@@ -538,23 +562,24 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const expiresAt = new Date(now + OTP_EXPIRY_SEC * 1000).toISOString();
-        const { error: insertErr } = await admin
-          .schema("private")
-          .from("phone_otp_challenges")
-          .insert({
-            phone_e164: phone,
-            code_hash: codeHash,
-            provider: "textbee",
-            purpose,
-            user_id: authUser?.id ?? null,
-            ip_hash: clientIpHash,
-            max_attempts: MAX_VERIFY_ATTEMPTS,
-            expires_at: expiresAt,
-          });
+        const { error: createErr } = await admin.rpc("phone_otp_create_challenge", {
+          p_phone_e164: phone,
+          p_code_hash: codeHash,
+          p_provider: "textbee",
+          p_purpose: purpose,
+          p_user_id: authUser?.id ?? null,
+          p_ip_hash: clientIpHash,
+          p_max_attempts: MAX_VERIFY_ATTEMPTS,
+          p_expiry_sec: OTP_EXPIRY_SEC,
+        });
 
-        if (insertErr) {
-          logAuthOtpEvent("error", { event: "otp_challenge_insert_failed", provider: "textbee", phone: maskedPhone });
+        if (createErr) {
+          logAuthOtpEvent("error", {
+            event: "otp_challenge_insert_failed",
+            provider: "textbee",
+            phone: maskedPhone,
+            code: createErr.code,
+          });
           return jsonResponse(
             { error: "CHALLENGE_STORAGE_FAILED", message: "Failed to persist verification challenge." },
             500,
@@ -617,6 +642,7 @@ Deno.serve(async (req: Request) => {
           const detail = redactSecrets((await gwRes.text().catch(() => "")).slice(0, 180), [
             selfHostedSmsToken,
             otp,
+            phone,
           ]);
           return jsonResponse(
             {
@@ -627,22 +653,24 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const expiresAt = new Date(now + OTP_EXPIRY_SEC * 1000).toISOString();
-        const { error: insertErr } = await admin
-          .schema("private")
-          .from("phone_otp_challenges")
-          .insert({
-            phone_e164: phone,
-            code_hash: codeHash,
-            provider: `self_hosted_android_sms:${mode}`,
-            purpose,
-            user_id: authUser?.id ?? null,
-            ip_hash: clientIpHash,
-            max_attempts: MAX_VERIFY_ATTEMPTS,
-            expires_at: expiresAt,
-          });
+        const { error: createErr } = await admin.rpc("phone_otp_create_challenge", {
+          p_phone_e164: phone,
+          p_code_hash: codeHash,
+          p_provider: `self_hosted_android_sms:${mode}`,
+          p_purpose: purpose,
+          p_user_id: authUser?.id ?? null,
+          p_ip_hash: clientIpHash,
+          p_max_attempts: MAX_VERIFY_ATTEMPTS,
+          p_expiry_sec: OTP_EXPIRY_SEC,
+        });
 
-        if (insertErr) {
+        if (createErr) {
+          logAuthOtpEvent("error", {
+            event: "otp_challenge_insert_failed",
+            provider: `self_hosted_android_sms:${mode}`,
+            phone: maskedPhone,
+            code: createErr.code,
+          });
           return jsonResponse(
             { error: "CHALLENGE_STORAGE_FAILED", message: "Failed to persist verification challenge." },
             500,
@@ -681,15 +709,15 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      await admin.schema("private").from("phone_otp_challenges").insert({
-        phone_e164: phone,
-        code_hash: `twilio:${String(data.sid ?? crypto.randomUUID())}`,
-        provider: "twilio_verify",
-        purpose,
-        user_id: authUser?.id ?? null,
-        ip_hash: clientIpHash,
-        max_attempts: MAX_VERIFY_ATTEMPTS,
-        expires_at: new Date(now + OTP_EXPIRY_SEC * 1000).toISOString(),
+      await admin.rpc("phone_otp_create_challenge", {
+        p_phone_e164: phone,
+        p_code_hash: `twilio:${String(data.sid ?? crypto.randomUUID())}`,
+        p_provider: "twilio_verify",
+        p_purpose: purpose,
+        p_user_id: authUser?.id ?? null,
+        p_ip_hash: clientIpHash,
+        p_max_attempts: MAX_VERIFY_ATTEMPTS,
+        p_expiry_sec: OTP_EXPIRY_SEC,
       });
 
       logAuthOtpEvent("info", { event: "otp_sent", provider: "twilio_verify", phone: maskedPhone, purpose });
@@ -714,23 +742,40 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const nowIso = new Date().toISOString();
-
       // Managed DB OTP Challenge verification (TextBee & Self-Hosted Android SMS Gateways)
       if (hasTextBee || hasSelfHosted) {
-        const { data: latest } = await admin
-          .schema("private")
-          .from("phone_otp_challenges")
-          .select("id, code_hash, attempts, max_attempts, purpose, user_id, expires_at, provider")
-          .eq("phone_e164", phone)
-          .is("consumed_at", null)
-          .is("invalidated_at", null)
-          .gt("expires_at", nowIso)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const { data: activeData, error: activeErr } = await admin.rpc("phone_otp_get_active_challenge", {
+          p_phone_e164: phone,
+          p_user_id: authUser?.id ?? null,
+        });
 
-        if (!latest) {
+        if (activeErr) {
+          logAuthOtpEvent("error", { event: "otp_lookup_rpc_failed", phone: maskedPhone, code: activeErr.code });
+          return jsonResponse(
+            { verified: false, error: "CHALLENGE_LOOKUP_FAILED", message: "Could not validate verification challenge." },
+            500,
+          );
+        }
+
+        const latest = (activeData ?? {}) as ActiveChallengeResult;
+        if (!latest.found || !latest.id || !latest.code_hash) {
+          if (latest.error === "CHALLENGE_MISMATCH") {
+            return jsonResponse(
+              { verified: false, error: "CHALLENGE_MISMATCH", message: "Verification challenge does not match this account." },
+              403,
+            );
+          }
+          if (latest.error === "OTP_MAX_ATTEMPTS") {
+            return jsonResponse(
+              {
+                verified: false,
+                error: "OTP_MAX_ATTEMPTS",
+                attemptsRemaining: 0,
+                message: "Maximum 5 verification attempts exceeded. Request a new code.",
+              },
+              401,
+            );
+          }
           logAuthOtpEvent("warn", { event: "otp_verify_expired_or_missing", phone: maskedPhone, purpose });
           return jsonResponse(
             {
@@ -742,43 +787,13 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        if (latest.user_id && authUser && latest.user_id !== authUser.id) {
-          return jsonResponse(
-            { verified: false, error: "CHALLENGE_MISMATCH", message: "Verification challenge does not match this account." },
-            403,
-          );
-        }
-
-        const maxAllowed = latest.max_attempts ?? MAX_VERIFY_ATTEMPTS;
-        if (latest.attempts >= maxAllowed) {
-          await admin
-            .schema("private")
-            .from("phone_otp_challenges")
-            .update({ invalidated_at: nowIso })
-            .eq("id", latest.id);
-          return jsonResponse(
-            {
-              verified: false,
-              error: "OTP_MAX_ATTEMPTS",
-              attemptsRemaining: 0,
-              message: "Maximum 5 verification attempts exceeded. Request a new code.",
-            },
-            401,
-          );
-        }
-
         const isMatch = await verifyStoredOtpHash(otpSecret, phone, code, latest.code_hash);
         if (!isMatch) {
-          const nextAttempts = latest.attempts + 1;
-          const remaining = Math.max(0, maxAllowed - nextAttempts);
-          await admin
-            .schema("private")
-            .from("phone_otp_challenges")
-            .update({
-              attempts: nextAttempts,
-              ...(remaining === 0 ? { invalidated_at: nowIso } : {}),
-            })
-            .eq("id", latest.id);
+          const { data: failData } = await admin.rpc("phone_otp_record_failed_attempt", {
+            p_challenge_id: latest.id,
+          });
+          const failRes = (failData ?? {}) as FailedAttemptResult;
+          const remaining = Math.max(0, Number(failRes.attempts_remaining ?? 0));
 
           logAuthOtpEvent("warn", {
             event: "otp_verify_wrong_code",
@@ -799,18 +814,15 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        // Atomic single-use consumption (prevents concurrent replay race condition)
-        const { data: consumed } = await admin
-          .schema("private")
-          .from("phone_otp_challenges")
-          .update({ consumed_at: nowIso })
-          .eq("id", latest.id)
-          .is("consumed_at", null)
-          .is("invalidated_at", null)
-          .select("id")
-          .maybeSingle();
+        // Atomic single-use consumption via service_role RPC (prevents concurrent replay race condition)
+        const { data: consumeData, error: consumeErr } = await admin.rpc("phone_otp_consume_challenge", {
+          p_challenge_id: latest.id,
+          p_phone_e164: phone,
+          p_user_id: authUser?.id ?? null,
+        });
+        const consumeRes = (consumeData ?? {}) as ConsumeChallengeResult;
 
-        if (!consumed) {
+        if (consumeErr || !consumeRes.consumed) {
           return jsonResponse(
             { verified: false, error: "OTP_ALREADY_USED", message: "This verification code has already been used." },
             401,
@@ -873,13 +885,7 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      await admin
-        .schema("private")
-        .from("phone_otp_challenges")
-        .update({ consumed_at: nowIso })
-        .eq("phone_e164", phone)
-        .is("consumed_at", null)
-        .is("invalidated_at", null);
+      await admin.rpc("phone_otp_consume_by_phone", { p_phone_e164: phone });
 
       if (authUser) {
         const linkRes = await linkPhoneToUser(authUser.id);

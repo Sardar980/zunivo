@@ -94,7 +94,7 @@ export const PhoneVerificationCard: React.FC<PhoneVerificationCardProps> = ({
       retryAfterSec?: number;
       expiresInSec?: number;
       maxAttempts?: number;
-    }>('auth-phone-otp', { action: 'send', phone: e164, purpose }, true);
+    }>('auth-phone-otp', { action: 'send', phone: e164, countryCode, purpose }, true);
     setBusy(false);
 
     if (!res.ok) {
@@ -223,7 +223,7 @@ export const PhoneVerificationCard: React.FC<PhoneVerificationCardProps> = ({
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
             {currentPhone
               ? 'Changing your phone number requires re-verification via a real 6-digit SMS OTP code (5-minute expiry, max 5 attempts).'
-              : 'Add and verify your phone number with Pakistan (+92) or international dialing codes. Phone verification is separate from email verification.'}
+              : 'Add and verify your phone number with Pakistan (+92) or international dialing codes. Phone verification is separate from email verification. Delivery via Pakistan carrier SIM gateway is primary for +92; international SMS depends on carrier routing.'}
           </p>
           <div className="z-grid-2" style={{ gap: 10 }}>
             <div>

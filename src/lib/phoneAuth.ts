@@ -7,10 +7,14 @@ export interface OtpCodeValidation {
 export interface PhoneProviderStatus {
   configured: boolean;
   activeProvider: string | null;
+  version?: string;
+  routingNote?: string;
   policy?: {
     expirySec: number;
     cooldownSec: number;
     maxAttempts: number;
+    maxSendsPerPhoneHour?: number;
+    maxSendsPerIpHour?: number;
   };
   providers?: Array<{
     id: string;
@@ -65,6 +69,8 @@ export function formatFriendlyPhoneOtpError(errorCode?: string | null, fallbackM
       return 'This verification code has already been used. Request a fresh SMS code if needed.';
     case 'PHONE_ALREADY_LINKED':
       return 'This phone number is already linked to another ZUNIVO account.';
+    case 'SMS_GATEWAY_DEVICE_OFFLINE':
+      return 'ZUNIVO SMS Gateway phone is offline or its SIM could not send SMS. Confirm the gateway device has internet and SIM signal, then retry.';
     case 'SMS_GATEWAY_UNREACHABLE':
       return 'Could not reach the configured Android SMS Gateway. Confirm your gateway phone is online and retry.';
     case 'SMS_PROVIDER_TIMEOUT':

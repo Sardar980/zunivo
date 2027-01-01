@@ -56,6 +56,13 @@ export function formatPhoneToE164(country: CountryDialCode, rawLocal: string): {
       error: `${country.name} numbers require ${country.minDigits}${country.minDigits === country.maxDigits ? '' : `–${country.maxDigits}`} digits (without leading 0).`,
     };
   }
+  if (country.code === 'PK' && !/^3\d{9}$/.test(digits)) {
+    return {
+      valid: false,
+      e164: `${country.dial}${digits}`,
+      error: 'Pakistan mobile numbers must start with 3 (e.g. 300 1234567).',
+    };
+  }
   const e164 = `${country.dial}${digits}`;
   if (!/^\+[1-9]\d{6,14}$/.test(e164)) {
     return { valid: false, e164, error: 'Phone number does not match international E.164 format.' };

@@ -352,7 +352,7 @@ export const AuthPage: React.FC = () => {
       maxAttempts?: number;
       error?: string;
       message?: string;
-    }>('auth-phone-otp', { action: 'send', phone: e164, purpose: 'auth' }, false);
+    }>('auth-phone-otp', { action: 'send', phone: e164, countryCode, purpose: 'auth' }, false);
     setBusy(false);
 
     if (!res.ok) {
@@ -793,7 +793,7 @@ export const AuthPage: React.FC = () => {
                 )}
               </div>
               <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                Phone verification is kept distinct from email verification. ZUNIVO only accepts confirmed SMS provider delivery (5-minute expiry, max 5 attempts, 60-second resend cooldown) and never fabricates OTP codes.
+                Phone verification is kept distinct from email verification. ZUNIVO only accepts confirmed SMS provider delivery (5-minute expiry, max 5 attempts, 60-second resend cooldown) and never fabricates OTP codes. SMS runs through the Pakistan carrier SIM gateway (+92 primary); international SMS depends on carrier routing and is not guaranteed globally.
               </p>
 
               {smsProviderStatus && !smsProviderStatus.configured && (
