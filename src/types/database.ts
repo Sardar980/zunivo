@@ -32,6 +32,7 @@ export interface FriendsHubData {
 }
 
 export type AccentTheme = 'cobalt' | 'violet' | 'emerald' | 'amber' | 'rose' | 'titanium';
+export type BubbleStyle = 'modern' | 'classic' | 'minimal' | 'glass';
 
 export interface BlockedDirectoryEntry {
   block_id: string;
@@ -70,6 +71,8 @@ export interface Profile {
   chat_wallpaper?: string;
   chat_wallpaper_opacity?: number;
   accent_theme?: AccentTheme;
+  bubble_style?: BubbleStyle;
+  chat_bg_dim?: number;
   subscription_tier: SubscriptionTier;
   is_online: boolean;
   last_seen_at: string;
@@ -109,7 +112,7 @@ export interface Message {
   conversation_id: string;
   sender_id: string;
   sender_device_id: string | null;
-  message_type: 'text' | 'voice' | 'image' | 'video' | 'document' | 'system' | 'call_log';
+  message_type: 'text' | 'voice' | 'image' | 'video' | 'document' | 'system' | 'call_log' | 'contact' | 'location' | 'live_location' | 'poll';
   body: string | null;
   ciphertext: string | null;
   iv: string | null;
@@ -129,10 +132,15 @@ export interface Message {
   deleted_for_everyone_at: string | null;
   deleted_for_users: string[];
   expires_at: string | null;
+  metadata?: Record<string, unknown>;
   created_at: string;
   sender?: Profile;
   reactions?: Array<{ id: string; user_id: string; emoji: string }>;
   receipts?: Array<{ user_id: string; delivered_at?: string | null; read_at: string | null }>;
+  // Client-side optimistic reconciliation fields (never sent to DB)
+  _clientKey?: string;
+  _optimisticStatus?: 'sending' | 'failed';
+  _plainPreview?: string;
 }
 
 export interface CallRecord {
@@ -148,6 +156,11 @@ export interface CallRecord {
   max_participants: number;
   waiting_room_enabled: boolean;
   audio_only_fallback: boolean;
+  is_locked?: boolean;
+  allow_participant_unmute?: boolean;
+  allow_participant_camera?: boolean;
+  screen_sharer_id?: string | null;
+  is_reusable_room?: boolean;
   scheduled_at: string | null;
   started_at: string | null;
   ended_at: string | null;
@@ -162,6 +175,9 @@ export interface CallParticipantInfo {
   is_muted: boolean;
   is_camera_off: boolean;
   is_screen_sharing: boolean;
+  is_hand_raised?: boolean;
+  unmute_requested?: boolean;
+  camera_requested?: boolean;
   network_quality: 'excellent' | 'good' | 'fair' | 'poor' | 'unknown';
   joined_at: string | null;
   profile: PublicProfile;
@@ -197,6 +213,88 @@ export interface StorageSummary {
   backups_count: number;
   backups_bytes: number;
   total_tracked_bytes: number;
+}
+
+export interface BroadcastChannel {
+  id: string;
+  owner_id: string;
+  username: string;
+  name: string;
+  description: string;
+  avatar_url: string | null;
+  cover_url: string | null;
+  is_public: boolean;
+  invite_code: string;
+  subscriber_count: number;
+  allow_comments: boolean;
+  created_at: string;
+}
+
+export interface ChannelPost {
+  id: string;
+  channel_id: string;
+  author_id: string;
+  body: string;
+  media_url: string | null;
+  media_type: 'image' | 'video' | 'document' | null;
+  media_filename: string | null;
+  is_pinned: boolean;
+  views_count: number;
+  created_at: string;
+}
+
+export interface ScheduledMessage {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  body: string;
+  scheduled_for: string;
+  status: 'pending' | 'sent' | 'cancelled';
+  created_at: string;
+}
+
+export interface VaultItem {
+  id: string;
+  owner_id: string;
+  title: string;
+  folder: string;
+  storage_path: string | null;
+  mime_type: string | null;
+  size_bytes: number;
+  notes: string;
+  created_at: string;
+}
+
+export interface CollabBoard {
+  id: string;
+  owner_id: string;
+  title: string;
+  board_type: 'note' | 'checklist' | 'tasks';
+  content: string;
+  collaborator_ids: string[];
+  updated_at: string;
+  created_at: string;
+}
+
+export interface CollabItem {
+  id: string;
+  board_id: string;
+  author_id: string;
+  label: string;
+  is_done: boolean;
+  status: 'todo' | 'doing' | 'done';
+  created_at: string;
+}
+
+export interface ZunivoSpace {
+  id: string;
+  owner_id: string;
+  name: string;
+  description: string;
+  theme_accent: string;
+  is_private: boolean;
+  member_ids: string[];
+  created_at: string;
 }
 
 export interface Post {
@@ -244,11 +342,14 @@ export interface Story {
   author_id: string;
   story_type: 'photo' | 'video' | 'text';
   media_url: string | null;
+  media_storage_path?: string | null;
   text_content: string | null;
   background_style: string | null;
   stickers: Array<{ label: string; x: number; y: number }>;
   mentions: string[];
-  privacy: 'everyone' | 'followers' | 'close_friends';
+  privacy: 'everyone' | 'followers' | 'close_friends' | 'contacts' | 'contacts_except' | 'only_share_with';
+  allowed_viewer_ids?: string[];
+  excluded_viewer_ids?: string[];
   highlight_title: string | null;
   is_archived: boolean;
   expires_at: string;

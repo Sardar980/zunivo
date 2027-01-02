@@ -12,11 +12,12 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Background / Foreground Calling Service (Android 10 - Android 16) -->
+    <!-- Background / Foreground Calling & Screen Share Services (Android 10 - Android 16) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <!-- Push Notifications & Incoming Call Full-Screen Alerts (Android 10-16) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -95,6 +96,12 @@
             android:name=".ZunivoCallService"
             android:exported="false"
             android:foregroundServiceType="microphone|camera" />
+
+        <!-- Real MediaProjection Foreground Service for Android 10-16 Screen Sharing -->
+        <service
+            android:name=".ZunivoScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <!-- Native Firebase Cloud Messaging Service (Foreground, Background, Terminated & Lock-Screen) -->
         <service

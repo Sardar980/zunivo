@@ -20,6 +20,8 @@ interface ZunivoNativePluginInterface {
   setActiveConversation(options: { conversationId: string }): Promise<{ ok: boolean }>;
   dismissCallNotification(options: { callId: string }): Promise<{ ok: boolean }>;
   consumePendingNativeState(): Promise<{ refreshedFcmToken: string | null; declinedCallId: string | null }>;
+  requestAndroidScreenCapture(): Promise<{ granted: boolean; serviceStarted?: boolean; sdkInt?: number; reason?: string }>;
+  stopAndroidScreenCapture(): Promise<{ stopped: boolean }>;
 }
 
 const ZunivoNative = registerPlugin<ZunivoNativePluginInterface>('ZunivoNative');
@@ -415,4 +417,33 @@ export async function consumePendingNativeAndroidState(): Promise<{
     return { refreshedFcmToken: null, declinedCallId: null };
   }
 }
+
+export async function requestAndroidScreenCapture(): Promise<{
+  granted: boolean;
+  serviceStarted?: boolean;
+  sdkInt?: number;
+  reason?: string;
+}> {
+  if (!isNativeAndroid()) {
+    return { granted: false, reason: 'Not running inside native Android container.' };
+  }
+  try {
+    return await ZunivoNative.requestAndroidScreenCapture();
+  } catch (err) {
+    return {
+      granted: false,
+      reason: err instanceof Error ? err.message : 'Android MediaProjection request failed.',
+    };
+  }
+}
+
+export async function stopAndroidScreenCapture(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await ZunivoNative.stopAndroidScreenCapture();
+  } catch {
+    // ignore
+  }
+}
+
 

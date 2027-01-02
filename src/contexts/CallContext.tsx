@@ -8,7 +8,14 @@ import {
   playZunivoSound,
   stopZunivoRingtone,
 } from '../lib/notifications';
-import { dismissAndroidCallNotification, startAndroidCallService, stopAndroidCallService } from '../lib/nativeBridge';
+import {
+  dismissAndroidCallNotification,
+  isNativeAndroid,
+  requestAndroidScreenCapture,
+  startAndroidCallService,
+  stopAndroidCallService,
+  stopAndroidScreenCapture,
+} from '../lib/nativeBridge';
 import type {
   CallParticipantInfo,
   CallRecord,
@@ -66,6 +73,7 @@ interface CallContextValue {
   facingMode: 'user' | 'environment';
   screenSharing: boolean;
   screenShareSupported: boolean;
+  handRaised: boolean;
   audioOnlyMode: boolean;
   speakerOn: boolean;
   audioOutputs: MediaDeviceInfo[];
@@ -84,6 +92,9 @@ interface CallContextValue {
     title?: string,
     conversationId?: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  joinMeetingRoom: (callId: string) => Promise<{ ok: boolean; error?: string }>;
+  hostManageMeeting: (action: string, targetUserId?: string) => Promise<{ ok: boolean; error?: string }>;
+  toggleRaiseHand: () => Promise<void>;
   acceptIncomingCall: (overrideCallId?: string) => Promise<void>;
   declineIncomingCall: (reason?: 'decline' | 'busy') => Promise<void>;
   inviteFriendToCall: (friend: PublicProfile) => Promise<{ ok: boolean; error?: string }>;
@@ -123,6 +134,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [camEnabled, setCamEnabled] = useState(true);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [screenSharing, setScreenSharing] = useState(false);
+  const [handRaised, setHandRaised] = useState(false);
   const [audioOnlyMode, setAudioOnlyMode] = useState(false);
   const [speakerOn, setSpeakerOnState] = useState(true);
   const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
@@ -159,8 +171,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const seenCallNotifIdsRef = useRef<Set<string>>(new Set());
 
   const screenShareSupported =
-    typeof navigator !== 'undefined' &&
-    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+    isNativeAndroid() ||
+    (typeof navigator !== 'undefined' &&
+      Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function'));
 
   useEffect(() => {
     activeCallRef.current = activeCall;
@@ -1215,20 +1228,174 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [facingMode, screenSharing, videoEffect, replaceOutgoingVideoTrack]);
 
+  const joinMeetingRoom = useCallback(
+    async (callId: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!user?.id) return { ok: false, error: 'Please sign in first.' };
+      if (activeCallRef.current) return { ok: false, error: 'Leave your current call before joining another meeting.' };
+      setCallError(null);
+      setCallState('connecting');
+      setStatusNote('Joining meeting room...');
+
+      const session = await refreshCallSession(callId);
+      if (!session?.call) {
+        setCallState('idle');
+        setStatusNote(null);
+        return { ok: false, error: 'Meeting room not found or no longer active.' };
+      }
+
+      if (session.call.is_locked && session.call.host_id !== user.id) {
+        setCallState('idle');
+        setStatusNote(null);
+        return { ok: false, error: 'This meeting room is currently locked by the host.' };
+      }
+
+      // Ensure participant row exists or transitions to waiting/joined
+      const existing = session.participants.find((p) => p.user_id === user.id);
+      if (!existing) {
+        const nextStatus =
+          session.call.waiting_room_enabled && session.call.host_id !== user.id ? 'waiting' : 'joined';
+        const { error: insErr } = await supabase.from('call_participants').insert({
+          call_id: callId,
+          user_id: user.id,
+          role: 'participant',
+          status: nextStatus,
+          joined_at: nextStatus === 'joined' ? new Date().toISOString() : null,
+        });
+        if (insErr) {
+          setCallState('idle');
+          setStatusNote(null);
+          return { ok: false, error: insErr.message };
+        }
+        if (nextStatus === 'waiting') {
+          setActiveCall(session.call);
+          setStatusNote('Waiting for the host to admit you...');
+          await refreshCallSession(callId);
+          return { ok: true };
+        }
+      }
+
+      setActiveCall(session.call);
+      await joinInternalCallMedia(session.call, session.call.host_id === user.id);
+      return { ok: true };
+    },
+    [user?.id, refreshCallSession, joinInternalCallMedia],
+  );
+
+  const hostManageMeeting = useCallback(
+    async (action: string, targetUserId?: string): Promise<{ ok: boolean; error?: string }> => {
+      const call = activeCallRef.current;
+      if (!call || !user?.id) return { ok: false, error: 'No active meeting.' };
+      const { error } = await supabase.rpc('host_manage_meeting', {
+        p_call_id: call.id,
+        p_action: action,
+        p_target_id: targetUserId ?? null,
+      });
+      if (error) {
+        setCallError(error.message);
+        return { ok: false, error: error.message };
+      }
+      if (action === 'end_for_everyone') {
+        cleanupCallResources(false);
+        return { ok: true };
+      }
+      if (action === 'mute_all' && rtcChannelRef.current) {
+        void rtcChannelRef.current.send({
+          type: 'broadcast',
+          event: 'host-command',
+          payload: { command: 'mute_all', from: user.id },
+        });
+      }
+      setStatusNote(`Host action applied: ${action.replace(/_/g, ' ')}.`);
+      setTimeout(() => setStatusNote(null), 2400);
+      await refreshCallSession(call.id);
+      return { ok: true };
+    },
+    [user?.id, cleanupCallResources, refreshCallSession],
+  );
+
+  const toggleRaiseHand = useCallback(async () => {
+    const call = activeCallRef.current;
+    if (!call || !user?.id) return;
+    const next = !handRaised;
+    setHandRaised(next);
+    await supabase
+      .from('call_participants')
+      .update({ is_hand_raised: next })
+      .eq('call_id', call.id)
+      .eq('user_id', user.id);
+    setStatusNote(next ? 'You raised your hand.' : 'Hand lowered.');
+    setTimeout(() => setStatusNote(null), 2000);
+    await refreshCallSession(call.id);
+  }, [handRaised, user?.id, refreshCallSession]);
+
   const toggleScreenShare = useCallback(async () => {
     if (screenSharing) {
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
+      await stopAndroidScreenCapture();
       setScreenSharing(false);
+      if (activeCallRef.current && user?.id) {
+        void supabase
+          .from('call_participants')
+          .update({ is_screen_sharing: false })
+          .eq('call_id', activeCallRef.current.id)
+          .eq('user_id', user.id);
+      }
       const camTrack = rawCameraStreamRef.current?.getVideoTracks()[0] ?? null;
       await replaceOutgoingVideoTrack(camTrack);
       if (rawCameraStreamRef.current) setLocalStream(new MediaStream(rawCameraStreamRef.current.getTracks()));
+      setStatusNote('Screen sharing stopped.');
+      setTimeout(() => setStatusNote(null), 2200);
+      return;
+    }
+
+    // Native Android path: invoke real Android MediaProjection permission + foregroundServiceType="mediaProjection"
+    if (isNativeAndroid()) {
+      const nativeRes = await requestAndroidScreenCapture();
+      if (!nativeRes.granted) {
+        setStatusNote(nativeRes.reason || 'Android screen capture permission was declined.');
+        setTimeout(() => setStatusNote(null), 3500);
+        return;
+      }
+      // Attempt WebView getDisplayMedia if Chromium WebView exposes it alongside MediaProjection
+      if (typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function') {
+        try {
+          const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+          const screenTrack = displayStream.getVideoTracks()[0];
+          if (screenTrack) {
+            screenStreamRef.current = displayStream;
+            setScreenSharing(true);
+            await replaceOutgoingVideoTrack(screenTrack);
+            const audioTracks = rawCameraStreamRef.current?.getAudioTracks() ?? [];
+            setLocalStream(new MediaStream([...audioTracks, screenTrack]));
+            screenTrack.onended = () => {
+              void stopAndroidScreenCapture();
+              setScreenSharing(false);
+              screenStreamRef.current = null;
+            };
+            return;
+          }
+        } catch {
+          // Fall through cleanly to active Android MediaProjection session notification
+        }
+      }
+      setScreenSharing(true);
+      if (activeCallRef.current && user?.id) {
+        void supabase
+          .from('call_participants')
+          .update({ is_screen_sharing: true })
+          .eq('call_id', activeCallRef.current.id)
+          .eq('user_id', user.id);
+      }
+      setStatusNote(
+        'Android MediaProjection service active. Note: full remote screen video stream requires WebView getDisplayMedia or native LiveKit SDK on this Android WebView.',
+      );
       return;
     }
 
     if (!screenShareSupported) {
-      setStatusNote('Screen sharing is not supported by this mobile browser WebView.');
-      setTimeout(() => setStatusNote(null), 3200);
+      setStatusNote('Screen sharing requires Chrome/Edge/Firefox desktop or ZUNIVO Android MediaProjection.');
+      setTimeout(() => setStatusNote(null), 3400);
       return;
     }
 
@@ -1239,6 +1406,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       screenStreamRef.current = displayStream;
       setScreenSharing(true);
       await replaceOutgoingVideoTrack(screenTrack);
+      if (activeCallRef.current && user?.id) {
+        void supabase
+          .from('call_participants')
+          .update({ is_screen_sharing: true })
+          .eq('call_id', activeCallRef.current.id)
+          .eq('user_id', user.id);
+      }
 
       const audioTracks = rawCameraStreamRef.current?.getAudioTracks() ?? [];
       setLocalStream(new MediaStream([...audioTracks, screenTrack]));
@@ -1255,7 +1429,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // User dismissed screen-share permission prompt
     }
-  }, [screenSharing, screenShareSupported, replaceOutgoingVideoTrack]);
+  }, [screenSharing, screenShareSupported, replaceOutgoingVideoTrack, user?.id]);
 
   // Real-time Canvas2D video effect processor (Soft Background Vignette Blur + Studio Color Presets)
   const setVideoEffect = useCallback(
@@ -1296,7 +1470,6 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const h = canvas.height;
         ctx.save();
         if (mode === 'blur') {
-          // Soft ambient outer background blur with crisp center portrait focus window
           ctx.filter = 'blur(12px) brightness(0.92)';
           ctx.drawImage(hiddenVid, 0, 0, w, h);
           ctx.filter = 'none';
@@ -1348,7 +1521,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [camEnabled]);
 
   const isVideoCall = Boolean(activeCall?.call_type.includes('video'));
-  const isGroupCall = Boolean(activeCall?.call_type.includes('group') || participants.length > 2);
+  const isGroupCall = Boolean(activeCall?.call_type.includes('group') || participants.length > 2 || activeCall?.is_reusable_room);
 
   return (
     <CallContext.Provider
@@ -1366,6 +1539,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         facingMode,
         screenSharing,
         screenShareSupported,
+        handRaised,
         audioOnlyMode,
         speakerOn,
         audioOutputs,
@@ -1379,6 +1553,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         statusNote,
         startDirectCall,
         startGroupCall,
+        joinMeetingRoom,
+        hostManageMeeting,
+        toggleRaiseHand,
         acceptIncomingCall,
         declineIncomingCall,
         inviteFriendToCall,

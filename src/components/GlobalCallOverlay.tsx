@@ -2,19 +2,25 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Check,
+  Hand,
+  Lock,
   Maximize2,
   Mic,
   MicOff,
   Minimize2,
   MonitorOff,
   MonitorUp,
+  MoreHorizontal,
   PhoneCall,
   PhoneOff,
   Radio,
   Search,
+  Shield,
   Sparkles,
   SwitchCamera,
+  Unlock,
   UserPlus,
+  UserX,
   Users,
   Video,
   VideoOff,
@@ -100,7 +106,7 @@ export const GlobalCallOverlay: React.FC = () => {
     camEnabled,
     facingMode,
     screenSharing,
-    screenShareSupported,
+    handRaised,
     audioOnlyMode,
     speakerOn,
     audioOutputs,
@@ -115,6 +121,8 @@ export const GlobalCallOverlay: React.FC = () => {
     acceptIncomingCall,
     declineIncomingCall,
     inviteFriendToCall,
+    hostManageMeeting,
+    toggleRaiseHand,
     endOrLeaveCall,
     toggleMic,
     toggleCam,
@@ -133,12 +141,22 @@ export const GlobalCallOverlay: React.FC = () => {
   const [pipDragOffset, setPipDragOffset] = useState<{ x: number; y: number } | null>(null);
   const pipStartRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [hostControlsOpen, setHostControlsOpen] = useState(false);
   const [addPeopleOpen, setAddPeopleOpen] = useState(false);
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [friendsList, setFriendsList] = useState<PublicProfile[]>([]);
   const [friendSearch, setFriendSearch] = useState('');
   const [invitedIds, setInvitedIds] = useState<Set<string>>(new Set());
+
+  const closeAllSheets = () => {
+    setMoreOpen(false);
+    setHostControlsOpen(false);
+    setAddPeopleOpen(false);
+    setEffectsOpen(false);
+    setAudioMenuOpen(false);
+  };
 
   // Load friends when Add People drawer opens
   useEffect(() => {
@@ -153,9 +171,7 @@ export const GlobalCallOverlay: React.FC = () => {
   useEffect(() => {
     if (callState === 'idle') {
       setSwappedMain(false);
-      setAddPeopleOpen(false);
-      setEffectsOpen(false);
-      setAudioMenuOpen(false);
+      closeAllSheets();
       setInvitedIds(new Set());
     }
   }, [callState]);
@@ -586,31 +602,43 @@ export const GlobalCallOverlay: React.FC = () => {
 
       {/* TOP IMMERSIVE HUD BAR */}
       <div className="z-call-topbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
           <button
             type="button"
             className="z-call-hud-btn"
             onClick={() => setMinimized(true)}
             aria-label="Minimize call"
             title="Minimize call"
+            style={{ flexShrink: 0 }}
           >
-            <Minimize2 size={18} />
+            <Minimize2 size={17} />
           </button>
-          <div style={{ minWidth: 0 }}>
-            <div className="font-display truncate" style={{ fontSize: '0.96rem', fontWeight: 700, color: '#fff' }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="font-display truncate" style={{ fontSize: '0.94rem', fontWeight: 700, color: '#fff' }}>
               {displayTitle}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.72rem', color: 'rgba(226,232,240,0.86)' }}>
-              <span>{statusText}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.7rem', color: 'rgba(226,232,240,0.88)' }}>
+              <span style={{ flexShrink: 0 }}>{statusText}</span>
               <span>•</span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: qualityColor, fontWeight: 600 }}>
-                <Wifi size={12} /> {qualityLabel}
+              <span className="truncate" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: qualityColor, fontWeight: 600 }}>
+                <Wifi size={11} /> {qualityLabel}
               </span>
             </div>
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {/* Prominent Screen Share Control right in the top HUD */}
+          <button
+            type="button"
+            className="z-call-hud-btn"
+            onClick={() => void toggleScreenShare()}
+            aria-label={screenSharing ? 'Stop screen share' : 'Share screen'}
+            title={screenSharing ? 'Stop Screen Share' : 'Share Screen'}
+            style={screenSharing ? { background: 'rgba(37, 99, 235, 0.85)', borderColor: '#93c5fd' } : undefined}
+          >
+            {screenSharing ? <MonitorOff size={16} /> : <MonitorUp size={16} />}
+          </button>
           {isVideoCall && !showMultiGrid && !audioOnlyMode && (
             <button
               type="button"
@@ -619,21 +647,21 @@ export const GlobalCallOverlay: React.FC = () => {
               aria-label="Swap camera view"
               title="Swap Main & PiP View"
             >
-              <ArrowLeftRight size={17} />
+              <ArrowLeftRight size={16} />
             </button>
           )}
           <button
             type="button"
             className="z-call-hud-btn"
             onClick={() => {
-              setAddPeopleOpen((v) => !v);
-              setEffectsOpen(false);
-              setAudioMenuOpen(false);
+              const next = !addPeopleOpen;
+              closeAllSheets();
+              setAddPeopleOpen(next);
             }}
             aria-label="Add participants"
             title="Add People to Call"
           >
-            <UserPlus size={17} />
+            <UserPlus size={16} />
           </button>
         </div>
       </div>
@@ -647,6 +675,205 @@ export const GlobalCallOverlay: React.FC = () => {
               <X size={14} />
             </button>
           )}
+        </div>
+      )}
+
+      {/* POPOVER: MORE CALL CONTROLS (Keeps primary bottom dock strictly 5 clean buttons with zero overflow!) */}
+      {moreOpen && (
+        <div className="z-call-sheet">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <div className="font-display" style={{ fontWeight: 700, fontSize: '0.94rem' }}>
+              Call &amp; Meeting Controls
+            </div>
+            <button type="button" className="z-call-hud-btn" onClick={() => setMoreOpen(false)} aria-label="Close">
+              <X size={16} />
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+            <button
+              type="button"
+              className={`z-btn z-btn-sm ${screenSharing ? 'z-btn-primary' : 'z-btn-secondary'}`}
+              style={{ flexDirection: 'column', padding: '10px 6px', gap: 4 }}
+              onClick={() => {
+                setMoreOpen(false);
+                void toggleScreenShare();
+              }}
+            >
+              {screenSharing ? <MonitorOff size={18} /> : <MonitorUp size={18} />}
+              <span style={{ fontSize: 11 }}>{screenSharing ? 'Stop Share' : 'Share Screen'}</span>
+            </button>
+
+            {isVideoCall && !audioOnlyMode && (
+              <button
+                type="button"
+                className="z-btn z-btn-secondary z-btn-sm"
+                style={{ flexDirection: 'column', padding: '10px 6px', gap: 4 }}
+                onClick={() => {
+                  setMoreOpen(false);
+                  void flipCamera();
+                }}
+              >
+                <SwitchCamera size={18} />
+                <span style={{ fontSize: 11 }}>Flip Cam</span>
+              </button>
+            )}
+
+            {isVideoCall && (
+              <button
+                type="button"
+                className={`z-btn z-btn-sm ${videoEffect !== 'none' ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                style={{ flexDirection: 'column', padding: '10px 6px', gap: 4 }}
+                onClick={() => {
+                  closeAllSheets();
+                  setEffectsOpen(true);
+                }}
+              >
+                <Sparkles size={18} />
+                <span style={{ fontSize: 11 }}>Effects</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={`z-btn z-btn-sm ${audioOnlyMode ? 'z-btn-primary' : 'z-btn-secondary'}`}
+              style={{ flexDirection: 'column', padding: '10px 6px', gap: 4 }}
+              onClick={() => {
+                setMoreOpen(false);
+                toggleAudioOnly();
+              }}
+            >
+              <Radio size={18} />
+              <span style={{ fontSize: 11 }}>Audio Only</span>
+            </button>
+
+            <button
+              type="button"
+              className={`z-btn z-btn-sm ${handRaised ? 'z-btn-primary' : 'z-btn-secondary'}`}
+              style={{ flexDirection: 'column', padding: '10px 6px', gap: 4 }}
+              onClick={() => {
+                setMoreOpen(false);
+                void toggleRaiseHand();
+              }}
+            >
+              <Hand size={18} />
+              <span style={{ fontSize: 11 }}>{handRaised ? 'Lower Hand' : 'Raise Hand'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="z-btn z-btn-secondary z-btn-sm"
+              style={{ flexDirection: 'column', padding: '10px 6px', gap: 4 }}
+              onClick={() => {
+                closeAllSheets();
+                setAddPeopleOpen(true);
+              }}
+            >
+              <UserPlus size={18} />
+              <span style={{ fontSize: 11 }}>Add People</span>
+            </button>
+
+            {(activeCall.host_id === user?.id || (activeCall.co_host_ids ?? []).includes(user?.id ?? '')) && (
+              <button
+                type="button"
+                className="z-btn z-btn-primary z-btn-sm"
+                style={{ flexDirection: 'column', padding: '10px 6px', gap: 4 }}
+                onClick={() => {
+                  closeAllSheets();
+                  setHostControlsOpen(true);
+                }}
+              >
+                <Shield size={18} />
+                <span style={{ fontSize: 11 }}>Host Controls</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* POPOVER: ZOOM-STYLE HOST & CO-HOST MEETING CONTROLS */}
+      {hostControlsOpen && (
+        <div className="z-call-sheet">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <div className="font-display" style={{ fontWeight: 700, fontSize: '0.94rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Shield size={16} /> Host Meeting Controls
+            </div>
+            <button type="button" className="z-call-hud-btn" onClick={() => setHostControlsOpen(false)} aria-label="Close">
+              <X size={16} />
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, marginBottom: 10 }}>
+            <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => void hostManageMeeting('mute_all')}>
+              <MicOff size={13} /> Mute All
+            </button>
+            <button
+              type="button"
+              className={`z-btn z-btn-sm ${activeCall.is_locked ? 'z-btn-primary' : 'z-btn-secondary'}`}
+              onClick={() => void hostManageMeeting(activeCall.is_locked ? 'unlock_meeting' : 'lock_meeting')}
+            >
+              {activeCall.is_locked ? <><Unlock size={13} /> Unlock Room</> : <><Lock size={13} /> Lock Room</>}
+            </button>
+            <button
+              type="button"
+              className="z-btn z-btn-secondary z-btn-sm"
+              onClick={() => void hostManageMeeting('toggle_unmute_perm')}
+            >
+              {activeCall.allow_participant_unmute === false ? 'Allow Unmute' : 'Disallow Unmute'}
+            </button>
+            <button
+              type="button"
+              className="z-btn z-btn-secondary z-btn-sm"
+              onClick={() => void hostManageMeeting('toggle_camera_perm')}
+            >
+              {activeCall.allow_participant_camera === false ? 'Allow Camera' : 'Disallow Camera'}
+            </button>
+          </div>
+
+          <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700, marginBottom: 6 }}>
+            Participants ({participants.length})
+          </div>
+          <div style={{ maxHeight: 170, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {participants.filter((p) => p.user_id !== user?.id).map((p) => (
+              <div
+                key={p.user_id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 6,
+                  padding: '6px 8px',
+                  borderRadius: 10,
+                  background: 'rgba(255,255,255,0.06)',
+                  fontSize: 11.5,
+                }}
+              >
+                <div className="truncate" style={{ minWidth: 0 }}>
+                  <strong>{p.profile.display_name}</strong> ({p.status}{p.is_hand_raised ? ' • ✋' : ''})
+                </div>
+                <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                  {p.status === 'waiting' && (
+                    <button type="button" className="z-btn z-btn-primary z-btn-sm" style={{ padding: '2px 6px', fontSize: 10 }} onClick={() => void hostManageMeeting('admit_participant', p.user_id)}>
+                      Admit
+                    </button>
+                  )}
+                  <button type="button" className="z-btn z-btn-secondary z-btn-sm" style={{ padding: '2px 6px', fontSize: 10 }} onClick={() => void hostManageMeeting('promote_cohost', p.user_id)}>
+                    Co-Host
+                  </button>
+                  <button type="button" className="z-btn z-btn-danger z-btn-sm" style={{ padding: '2px 6px', fontSize: 10 }} onClick={() => void hostManageMeeting('remove_participant', p.user_id)} title="Remove">
+                    <UserX size={12} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="z-btn z-btn-danger z-btn-sm"
+            style={{ width: '100%', marginTop: 10 }}
+            onClick={() => void hostManageMeeting('end_for_everyone')}
+          >
+            <PhoneOff size={14} /> End Meeting for Everyone
+          </button>
         </div>
       )}
 
@@ -750,7 +977,7 @@ export const GlobalCallOverlay: React.FC = () => {
             ))}
           </div>
           <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginTop: 8 }}>
-            Real-time on-device Canvas video processing (zero cloud video upload). Portrait Soft Blur applies optical peripheral defocus around the center frame.
+            Real-time on-device Canvas video processing (zero cloud video upload).
           </div>
         </div>
       )}
@@ -798,7 +1025,7 @@ export const GlobalCallOverlay: React.FC = () => {
         </div>
       )}
 
-      {/* BOTTOM GLASS CALL CONTROL DOCK */}
+      {/* ZERO-OVERFLOW 5-BUTTON GLASS CALL CONTROL DOCK */}
       <div className="z-call-controls-dock">
         <button
           type="button"
@@ -822,26 +1049,13 @@ export const GlobalCallOverlay: React.FC = () => {
           <span>Camera</span>
         </button>
 
-        {isVideoCall && !audioOnlyMode && (
-          <button
-            type="button"
-            className="z-call-ctrl-btn"
-            onClick={() => void flipCamera()}
-            aria-label="Switch front or back camera"
-            title="Flip Camera"
-          >
-            <SwitchCamera size={20} />
-            <span>Flip</span>
-          </button>
-        )}
-
         <button
           type="button"
           className={`z-call-ctrl-btn ${!speakerOn ? 'off' : ''}`}
           onClick={() => {
-            setAudioMenuOpen((v) => !v);
-            setEffectsOpen(false);
-            setAddPeopleOpen(false);
+            const next = !audioMenuOpen;
+            closeAllSheets();
+            setAudioMenuOpen(next);
           }}
           aria-label="Speaker and audio routing"
           title="Speaker / Bluetooth"
@@ -850,45 +1064,19 @@ export const GlobalCallOverlay: React.FC = () => {
           <span>Audio</span>
         </button>
 
-        {isVideoCall && (
-          <button
-            type="button"
-            className={`z-call-ctrl-btn ${videoEffect !== 'none' ? 'active' : ''}`}
-            onClick={() => {
-              setEffectsOpen((v) => !v);
-              setAudioMenuOpen(false);
-              setAddPeopleOpen(false);
-            }}
-            aria-label="Video backgrounds and blur"
-            title="Background & Effects"
-          >
-            <Sparkles size={20} />
-            <span>Effects</span>
-          </button>
-        )}
-
-        {screenShareSupported && (
-          <button
-            type="button"
-            className={`z-call-ctrl-btn ${screenSharing ? 'active' : ''}`}
-            onClick={() => void toggleScreenShare()}
-            aria-label={screenSharing ? 'Stop screen share' : 'Share screen'}
-            title="Screen Share"
-          >
-            {screenSharing ? <MonitorOff size={20} /> : <MonitorUp size={20} />}
-            <span>{screenSharing ? 'Stop' : 'Share'}</span>
-          </button>
-        )}
-
         <button
           type="button"
-          className={`z-call-ctrl-btn ${audioOnlyMode ? 'active' : ''}`}
-          onClick={toggleAudioOnly}
-          aria-label="Toggle audio-only low bandwidth mode"
-          title="Audio-Only Mode"
+          className={`z-call-ctrl-btn ${moreOpen || screenSharing || handRaised ? 'active' : ''}`}
+          onClick={() => {
+            const next = !moreOpen;
+            closeAllSheets();
+            setMoreOpen(next);
+          }}
+          aria-label="More call controls"
+          title="More Controls (Screen Share, Flip, Effects, Host Controls)"
         >
-          <Radio size={20} />
-          <span>Audio Only</span>
+          <MoreHorizontal size={20} />
+          <span>More</span>
         </button>
 
         <button

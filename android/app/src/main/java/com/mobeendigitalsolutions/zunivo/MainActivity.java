@@ -36,6 +36,25 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (ZunivoNativePlugin.activeConversationId != null && !ZunivoNativePlugin.activeConversationId.isEmpty()) {
+            outState.putString("zunivo_active_conversation_id", ZunivoNativePlugin.activeConversationId);
+        }
+    }
+
+    @Override
+    protected void onRestoreInstanceState(Bundle savedInstanceState) {
+        super.onRestoreInstanceState(savedInstanceState);
+        if (savedInstanceState != null) {
+            String restoredConv = savedInstanceState.getString("zunivo_active_conversation_id", "");
+            if (restoredConv != null && !restoredConv.isEmpty()) {
+                ZunivoNativePlugin.activeConversationId = restoredConv;
+            }
+        }
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);

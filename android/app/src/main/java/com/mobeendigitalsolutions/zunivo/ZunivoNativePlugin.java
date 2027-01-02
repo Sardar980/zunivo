@@ -231,4 +231,56 @@ public class ZunivoNativePlugin extends Plugin {
         pendingDeclinedCallId = null;
         call.resolve(ret);
     }
+
+    @PluginMethod
+    public void requestAndroidScreenCapture(PluginCall call) {
+        try {
+            android.media.projection.MediaProjectionManager mpm =
+                    (android.media.projection.MediaProjectionManager) getContext().getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            if (mpm == null) {
+                JSObject ret = new JSObject();
+                ret.put("granted", false);
+                ret.put("reason", "MediaProjection service unavailable on this device.");
+                call.resolve(ret);
+                return;
+            }
+            Intent captureIntent = mpm.createScreenCaptureIntent();
+            startActivityForResult(call, captureIntent, "handleScreenCaptureResult");
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("granted", false);
+            ret.put("reason", "Screen capture prompt failed: " + e.getMessage());
+            call.resolve(ret);
+        }
+    }
+
+    @com.getcapacitor.annotation.ActivityCallback
+    private void handleScreenCaptureResult(PluginCall call, androidx.activity.result.ActivityResult result) {
+        if (call == null) return;
+        JSObject ret = new JSObject();
+        if (result.getResultCode() == android.app.Activity.RESULT_OK && result.getData() != null) {
+            Intent svc = new Intent(getContext(), ZunivoScreenCaptureService.class);
+            ContextCompat.startForegroundService(getContext(), svc);
+            ret.put("granted", true);
+            ret.put("serviceStarted", true);
+            ret.put("sdkInt", Build.VERSION.SDK_INT);
+            call.resolve(ret);
+        } else {
+            ret.put("granted", false);
+            ret.put("reason", "Screen sharing permission was declined.");
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void stopAndroidScreenCapture(PluginCall call) {
+        try {
+            Intent svc = new Intent(getContext(), ZunivoScreenCaptureService.class);
+            getContext().stopService(svc);
+        } catch (Exception ignored) {
+        }
+        JSObject ret = new JSObject();
+        ret.put("stopped", true);
+        call.resolve(ret);
+    }
 }

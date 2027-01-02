@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ACCENT_THEMES } from '../lib/wallpapers';
-import type { AccentTheme } from '../types/database';
+import type { AccentTheme, BubbleStyle } from '../types/database';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 
@@ -9,6 +9,8 @@ export interface AppearancePreferences {
   chatWallpaper: string;
   chatWallpaperOpacity: number;
   accentTheme: AccentTheme;
+  bubbleStyle: BubbleStyle;
+  chatBgDim: number;
 }
 
 interface ThemeContextValue {
@@ -24,14 +26,20 @@ interface ThemeContextValue {
     chat_wallpaper?: string | null;
     chat_wallpaper_opacity?: number | null;
     accent_theme?: AccentTheme | null;
+    bubble_style?: BubbleStyle | null;
+    chat_bg_dim?: number | null;
   }) => void;
 }
+
+const VALID_BUBBLE_STYLES: BubbleStyle[] = ['modern', 'classic', 'minimal', 'glass'];
 
 const DEFAULT_APPEARANCE: AppearancePreferences = {
   dashboardWallpaper: 'default',
   chatWallpaper: 'default',
   chatWallpaperOpacity: 0.35,
   accentTheme: 'cobalt',
+  bubbleStyle: 'modern',
+  chatBgDim: 0.25,
 };
 
 const STORAGE_APPEARANCE_KEY = 'zunivo.appearance.v1';
@@ -71,6 +79,13 @@ function readStoredAppearance(): AppearancePreferences {
       accentTheme: ACCENT_THEMES.some((a) => a.id === parsed.accentTheme)
         ? (parsed.accentTheme as AccentTheme)
         : 'cobalt',
+      bubbleStyle: VALID_BUBBLE_STYLES.includes(parsed.bubbleStyle as BubbleStyle)
+        ? (parsed.bubbleStyle as BubbleStyle)
+        : 'modern',
+      chatBgDim:
+        typeof parsed.chatBgDim === 'number' && Number.isFinite(parsed.chatBgDim)
+          ? Math.min(0.85, Math.max(0, parsed.chatBgDim))
+          : 0.25,
     };
   } catch {
     return DEFAULT_APPEARANCE;
@@ -100,6 +115,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.style.setProperty('--brand-cobalt-bright', accent.bright);
     root.style.setProperty('--brand-cobalt-deep', accent.deep);
     root.style.setProperty('--bubble-own', resolved === 'dark' ? accent.bubbleDark : accent.bubbleLight);
+    root.setAttribute('data-bubble-style', appearance.bubbleStyle);
+    root.style.setProperty('--chat-bg-dim', String(appearance.chatBgDim));
     try {
       localStorage.setItem(STORAGE_APPEARANCE_KEY, JSON.stringify(appearance));
     } catch {
@@ -130,6 +147,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         patch.chatWallpaperOpacity !== undefined
           ? Math.min(0.9, Math.max(0.1, patch.chatWallpaperOpacity))
           : prev.chatWallpaperOpacity,
+      chatBgDim:
+        patch.chatBgDim !== undefined
+          ? Math.min(0.85, Math.max(0, patch.chatBgDim))
+          : prev.chatBgDim,
     }));
   }, []);
 
@@ -140,6 +161,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       chat_wallpaper?: string | null;
       chat_wallpaper_opacity?: number | null;
       accent_theme?: AccentTheme | null;
+      bubble_style?: BubbleStyle | null;
+      chat_bg_dim?: number | null;
     }) => {
       if (prefs.theme_preference === 'dark' || prefs.theme_preference === 'light' || prefs.theme_preference === 'system') {
         setModeState(prefs.theme_preference);
@@ -155,6 +178,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           prefs.accent_theme && ACCENT_THEMES.some((a) => a.id === prefs.accent_theme)
             ? prefs.accent_theme
             : prev.accentTheme,
+        bubbleStyle:
+          prefs.bubble_style && VALID_BUBBLE_STYLES.includes(prefs.bubble_style)
+            ? prefs.bubble_style
+            : prev.bubbleStyle,
+        chatBgDim:
+          typeof prefs.chat_bg_dim === 'number' && Number.isFinite(prefs.chat_bg_dim)
+            ? Math.min(0.85, Math.max(0, Number(prefs.chat_bg_dim)))
+            : prev.chatBgDim,
       }));
     },
     [],

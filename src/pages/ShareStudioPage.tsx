@@ -258,10 +258,10 @@ export const ShareStudioPage: React.FC = () => {
         {/* Platform-Specific Captions & Official API Matrix */}
         <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Link2 size={16} /> Authorized External Platforms
+            <Link2 size={16} /> Official OAuth Account Connections vs Native Share
           </h3>
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-            ZUNIVO uses ONLY official APIs, OAuth permissions, or authorized share flows and never falsely marks an external post as published.
+            <strong>Official OAuth (Facebook, Instagram, TikTok):</strong> Requires Meta App Review / TikTok Developer Audit &amp; server-side OAuth credentials. ZUNIVO never fakes connected accounts or asks for external passwords. <strong>Android Native Share Sheet</strong> works immediately for sharing any ZUNIVO link or media to installed apps.
           </p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {TARGET_PLATFORMS.map((plat) => {
@@ -271,11 +271,11 @@ export const ShareStudioPage: React.FC = () => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <strong style={{ textTransform: 'capitalize', fontSize: 'var(--text-sm)' }}>{cap?.name ?? plat}</strong>
                     <span className={`z-pill ${cap?.oauthConfigured ? 'success' : cap?.supportsDeepLink ? 'info' : 'warning'}`}>
-                      {cap?.oauthConfigured ? 'OAuth Live' : cap?.supportsDeepLink ? 'Authorized Share / Deep Link' : 'OAuth Review Required'}
+                      {cap?.oauthConfigured ? 'OAuth Connected' : cap?.supportsDeepLink ? 'Native Share / Deep Link' : 'Pending OAuth Review'}
                     </span>
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {cap?.directPublishEligible ?? 'Official API & developer review required for direct publishing.'}
+                    {cap?.directPublishEligible ?? 'Official OAuth credentials & platform review required for direct API publishing.'}
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input

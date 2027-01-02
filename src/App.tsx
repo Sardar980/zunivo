@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -8,6 +8,7 @@ import { GlobalCallOverlay } from './components/GlobalCallOverlay';
 import { SplashScreen } from './components/BrandMark';
 import { LoadingBlock } from './components/StatusViews';
 import { bindMobileKeyboardClass, listenAndroidBackButton, minimizeOrExitAndroidApp } from './lib/nativeBridge';
+import { getSavedLastRoute, saveLastRoute } from './lib/sessionPersistence';
 import { HomeFeedPage } from './pages/HomeFeedPage';
 import { AuthPage } from './pages/AuthPage';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
@@ -20,6 +21,8 @@ const BlockedUsersPage = lazy(() => import('./pages/BlockedUsersPage').then((m) 
 const PublicProfilePage = lazy(() => import('./pages/PublicProfilePage').then((m) => ({ default: m.PublicProfilePage })));
 const ChatsPage = lazy(() => import('./pages/ChatsPage').then((m) => ({ default: m.ChatsPage })));
 const CallsPage = lazy(() => import('./pages/CallsPage').then((m) => ({ default: m.CallsPage })));
+const ChannelsPage = lazy(() => import('./pages/ChannelsPage').then((m) => ({ default: m.ChannelsPage })));
+const EcosystemHubPage = lazy(() => import('./pages/EcosystemHubPage').then((m) => ({ default: m.EcosystemHubPage })));
 const ClipsPage = lazy(() => import('./pages/ClipsPage').then((m) => ({ default: m.ClipsPage })));
 const StoriesPage = lazy(() => import('./pages/StoriesPage').then((m) => ({ default: m.StoriesPage })));
 const LivePage = lazy(() => import('./pages/LivePage').then((m) => ({ default: m.LivePage })));
@@ -40,12 +43,27 @@ const AppRoutes: React.FC = () => {
   const { loading, user, profile } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const [splashDone, setSplashDone] = useState(false);
+  const restoredOnceRef = useRef(false);
 
+  // Persist current route + query string (e.g. /chats?c=...) so Android OS process restarts resume smoothly
   useEffect(() => {
-    const t = setTimeout(() => setSplashDone(true), 260);
-    return () => clearTimeout(t);
-  }, []);
+    if (!user?.id) return;
+    const full = `${location.pathname}${location.search}`;
+    saveLastRoute(full);
+  }, [user?.id, location.pathname, location.search]);
+
+  // WhatsApp-style cold-restart restoration: if the OS restarted the app at '/' with an active session, return to last open screen
+  useEffect(() => {
+    if (loading || restoredOnceRef.current) return;
+    restoredOnceRef.current = true;
+    if (!user?.id) return;
+    if (location.pathname === '/' && !location.search) {
+      const saved = getSavedLastRoute();
+      if (saved && saved !== '/' && !saved.startsWith('/auth')) {
+        navigate(saved, { replace: true });
+      }
+    }
+  }, [loading, user?.id, location.pathname, location.search, navigate]);
 
   // Track mobile soft keyboard state so chat layout keeps the composer visible above the keyboard
   useEffect(() => bindMobileKeyboardClass(), []);
@@ -77,7 +95,7 @@ const AppRoutes: React.FC = () => {
     };
   }, [location.pathname, navigate]);
 
-  if (loading || !splashDone) {
+  if (loading) {
     return <SplashScreen />;
   }
 
@@ -103,6 +121,10 @@ const AppRoutes: React.FC = () => {
         <Route path="/u/:identifier" element={<AppShell><PublicProfilePage /></AppShell>} />
         <Route path="/chats" element={<AppShell noPad><ChatsPage /></AppShell>} />
         <Route path="/calls" element={<AppShell><CallsPage /></AppShell>} />
+        <Route path="/meetings" element={<AppShell><CallsPage initialTab="meetings" /></AppShell>} />
+        <Route path="/channels" element={<AppShell><ChannelsPage /></AppShell>} />
+        <Route path="/ecosystem" element={<AppShell><EcosystemHubPage /></AppShell>} />
+        <Route path="/vault" element={<AppShell><EcosystemHubPage initialTab="vault" /></AppShell>} />
         <Route path="/clips" element={<AppShell><ClipsPage /></AppShell>} />
         <Route path="/stories" element={<AppShell><StoriesPage /></AppShell>} />
         <Route path="/live" element={<AppShell><LivePage /></AppShell>} />

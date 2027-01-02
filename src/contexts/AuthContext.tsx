@@ -215,7 +215,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               p_fcm_token: fcmToken,
               p_platform: 'android',
               p_device_name: deviceName,
-              p_app_version: '2.0.0',
+              p_app_version: '3.0.0',
             });
           },
           (deepLinkPath) => {
@@ -259,7 +259,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
       setSession(nextSession);
-      setUser(nextSession?.user ?? null);
+      // Avoid replacing `user` object reference on silent TOKEN_REFRESHED when uid is unchanged
+      // (prevents unnecessary React re-renders, chat reloads & Realtime resubscriptions on app resume!)
+      setUser((prev) => {
+        const nextUser = nextSession?.user ?? null;
+        if (prev && nextUser && prev.id === nextUser.id && event === 'TOKEN_REFRESHED') {
+          return prev;
+        }
+        return nextUser;
+      });
       setLoading(false);
 
       if (event === 'PASSWORD_RECOVERY' && typeof window !== 'undefined' && window.location.pathname !== '/auth/reset-password') {
@@ -289,7 +297,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           p_fcm_token: pending.refreshedFcmToken,
           p_platform: 'android',
           p_device_name: 'ZUNIVO Android Device',
-          p_app_version: '1.4.0',
+          p_app_version: '3.0.0',
         });
       }
       if (pending.declinedCallId) {
@@ -311,6 +319,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (isActive) {
           await supabase.auth.getSession();
           await syncPendingNative();
+          window.dispatchEvent(new CustomEvent('zunivo:app-resumed'));
         }
       } catch {
         // ignore transient offline errors on resume
@@ -384,6 +393,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     syncedUidRef.current = null;
     try {
       sessionStorage.removeItem(SESSION_ROW_KEY);
+      localStorage.removeItem('zunivo_v3_last_route');
     } catch {
       // ignore
     }

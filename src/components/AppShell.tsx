@@ -8,6 +8,7 @@ import {
   Compass,
   Home,
   LayoutGrid,
+  Megaphone,
   Menu,
   MessageSquare,
   Moon,
@@ -22,6 +23,7 @@ import {
   User,
   UserCheck,
   Users,
+  Vault,
   X,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
@@ -62,6 +64,8 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
       chat_wallpaper_opacity:
         profile.chat_wallpaper_opacity !== undefined ? Number(profile.chat_wallpaper_opacity) : null,
       accent_theme: profile.accent_theme,
+      bubble_style: profile.bubble_style ?? null,
+      chat_bg_dim: profile.chat_bg_dim !== undefined ? Number(profile.chat_bg_dim) : null,
     });
   }, [
     profile?.id,
@@ -70,6 +74,8 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
     profile?.chat_wallpaper,
     profile?.chat_wallpaper_opacity,
     profile?.accent_theme,
+    profile?.bubble_style,
+    profile?.chat_bg_dim,
     hydrateFromProfile,
   ]);
 
@@ -114,9 +120,11 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
     { to: '/', label: 'Home', icon: <Home size={20} /> },
     { to: '/friends', label: 'Friends', icon: <UserCheck size={20} /> },
     { to: '/chats', label: 'Chats', icon: <MessageSquare size={20} /> },
-    { to: '/calls', label: 'Calls', icon: <PhoneCall size={20} /> },
+    { to: '/calls', label: 'Calls & Meetings', icon: <PhoneCall size={20} /> },
+    { to: '/stories', label: 'Status & Stories', icon: <CircleDot size={20} /> },
+    { to: '/channels', label: 'Channels', icon: <Megaphone size={20} /> },
+    { to: '/ecosystem', label: 'ZUNIVO Hub & Vault', icon: <Vault size={20} /> },
     { to: '/clips', label: 'Clips', icon: <Clapperboard size={20} /> },
-    { to: '/stories', label: 'Stories', icon: <CircleDot size={20} /> },
     { to: '/communities', label: 'Communities', icon: <Users size={20} /> },
     { to: '/live', label: 'Live', icon: <Radio size={20} /> },
     { to: '/explore', label: 'Explore', icon: <Compass size={20} /> },
@@ -191,7 +199,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
             color: 'var(--text-muted)',
           }}
         >
-          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v2.0.0</span>
+          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v3.0.0</span>
           <span>Sardar Mobeen • Mobeen Digital Solutions</span>
         </div>
       </aside>

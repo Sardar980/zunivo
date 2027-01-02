@@ -248,14 +248,20 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
               <Link to="/chats" className="z-btn z-btn-primary z-btn-sm">
                 <MessageCircle size={14} /> Private Chats
               </Link>
+              <Link to="/stories" className="z-btn z-btn-secondary z-btn-sm">
+                <Sparkles size={14} /> Status
+              </Link>
+              <Link to="/channels" className="z-btn z-btn-secondary z-btn-sm">
+                <Share2 size={14} /> Channels
+              </Link>
               <Link to="/calls" className="z-btn z-btn-secondary z-btn-sm">
-                <PhoneCall size={14} /> Direct Calls
+                <PhoneCall size={14} /> Calls &amp; Meetings
+              </Link>
+              <Link to="/ecosystem" className="z-btn z-btn-secondary z-btn-sm">
+                <Compass size={14} /> Hub &amp; Vault
               </Link>
               <Link to="/friends" className="z-btn z-btn-secondary z-btn-sm">
-                <UserPlus size={14} /> Friends &amp; Search
-              </Link>
-              <Link to="/settings?tab=sounds" className="z-btn z-btn-secondary z-btn-sm">
-                <Sparkles size={14} /> Sound Studio
+                <UserPlus size={14} /> Friends
               </Link>
               <Link to="/blocked" className="z-btn z-btn-secondary z-btn-sm">
                 <ShieldOff size={14} /> Blocked &amp; Blacklist
@@ -283,7 +289,7 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
             />
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="z-pill info">ZUNIVO v2.0.0</span>
+                <span className="z-pill info">ZUNIVO v3.0.0</span>
                 <span style={{ fontSize: 'var(--text-xs)', color: '#94a3b8' }}>Global Social Communication Super App</span>
               </div>
               <h2 className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>

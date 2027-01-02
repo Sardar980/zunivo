@@ -173,6 +173,9 @@ export const PublicProfilePage: React.FC = () => {
               >
                 <Share2 size={13} /> Share Profile
               </button>
+              <Link to="/ecosystem" className="z-btn z-btn-ghost z-btn-sm">
+                QR Studio
+              </Link>
               <span className="z-pill">{profileData.friends_count} Friends</span>
               <span className="z-pill">{profileData.followers_count} Followers</span>
             </div>

@@ -22,7 +22,7 @@ import {
   resolveWallpaperPreset,
   type WallpaperCategory,
 } from '../lib/wallpapers';
-import type { AccentTheme } from '../types/database';
+import type { AccentTheme, BubbleStyle } from '../types/database';
 
 export type WallpaperTargetScope = 'dashboard' | 'all_chats' | 'single_chat';
 
@@ -47,6 +47,13 @@ const CATEGORIES: Array<{ id: WallpaperCategory; label: string }> = [
   { id: 'light', label: 'Light' },
 ];
 
+const BUBBLE_STYLES: Array<{ id: BubbleStyle; label: string; radius: string }> = [
+  { id: 'modern', label: 'Modern', radius: '16px 16px 4px 16px' },
+  { id: 'classic', label: 'Classic', radius: '10px 10px 2px 10px' },
+  { id: 'minimal', label: 'Minimal', radius: '8px' },
+  { id: 'glass', label: 'Glass', radius: '18px 18px 6px 18px' },
+];
+
 export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
   open,
   initialScope,
@@ -67,6 +74,8 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
     return appearance.chatWallpaper;
   });
   const [opacity, setOpacity] = useState<number>(appearance.chatWallpaperOpacity);
+  const [bgDim, setBgDim] = useState<number>(appearance.chatBgDim);
+  const [bubbleStyle, setBubbleStyle] = useState<BubbleStyle>(appearance.bubbleStyle);
   const [accent, setAccent] = useState<AccentTheme>(appearance.accentTheme);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -89,6 +98,8 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
       setSelectedValue(appearance.chatWallpaper);
     }
     setOpacity(appearance.chatWallpaperOpacity);
+    setBgDim(appearance.chatBgDim);
+    setBubbleStyle(appearance.bubbleStyle);
     setAccent(appearance.accentTheme);
   }, [
     open,
@@ -98,6 +109,8 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
     appearance.chatWallpaper,
     appearance.dashboardWallpaper,
     appearance.chatWallpaperOpacity,
+    appearance.chatBgDim,
+    appearance.bubbleStyle,
     appearance.accentTheme,
   ]);
 
@@ -187,11 +200,17 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
           setSaving(false);
           return;
         }
-        updateAppearance({ chatWallpaperOpacity: opacity, accentTheme: accent });
+        updateAppearance({ chatWallpaperOpacity: opacity, chatBgDim: bgDim, bubbleStyle, accentTheme: accent });
         if (user?.id) {
           await supabase
             .from('profiles')
-            .update({ chat_wallpaper_opacity: opacity, accent_theme: accent, theme_preference: mode })
+            .update({
+              chat_wallpaper_opacity: opacity,
+              chat_bg_dim: bgDim,
+              bubble_style: bubbleStyle,
+              accent_theme: accent,
+              theme_preference: mode,
+            })
             .eq('id', user.id);
         }
         await onApplied?.(
@@ -204,15 +223,29 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
 
       const patch: Record<string, unknown> = {
         chat_wallpaper_opacity: opacity,
+        chat_bg_dim: bgDim,
+        bubble_style: bubbleStyle,
         accent_theme: accent,
         theme_preference: mode,
       };
       if (scope === 'dashboard') {
         patch.dashboard_wallpaper = selectedValue;
-        updateAppearance({ dashboardWallpaper: selectedValue, chatWallpaperOpacity: opacity, accentTheme: accent });
+        updateAppearance({
+          dashboardWallpaper: selectedValue,
+          chatWallpaperOpacity: opacity,
+          chatBgDim: bgDim,
+          bubbleStyle,
+          accentTheme: accent,
+        });
       } else {
         patch.chat_wallpaper = selectedValue;
-        updateAppearance({ chatWallpaper: selectedValue, chatWallpaperOpacity: opacity, accentTheme: accent });
+        updateAppearance({
+          chatWallpaper: selectedValue,
+          chatWallpaperOpacity: opacity,
+          chatBgDim: bgDim,
+          bubbleStyle,
+          accentTheme: accent,
+        });
       }
 
       if (user?.id) {
@@ -469,21 +502,57 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
               )}
             </div>
 
-            {/* Opacity Slider */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-              <label htmlFor="z-wp-opacity" style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                Wallpaper Brightness / Scrim ({Math.round(opacity * 100)}%)
-              </label>
-              <input
-                id="z-wp-opacity"
-                type="range"
-                min={0.12}
-                max={0.85}
-                step={0.03}
-                value={opacity}
-                onChange={(e) => setOpacity(Number(e.target.value))}
-                style={{ flex: '1 1 180px', maxWidth: 280, accentColor: activeAccentObj.primary }}
-              />
+            {/* Opacity & Background Dimming Sliders */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <label htmlFor="z-wp-opacity" style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  Wallpaper Intensity ({Math.round(opacity * 100)}%)
+                </label>
+                <input
+                  id="z-wp-opacity"
+                  type="range"
+                  min={0.12}
+                  max={0.85}
+                  step={0.03}
+                  value={opacity}
+                  onChange={(e) => setOpacity(Number(e.target.value))}
+                  style={{ width: '100%', accentColor: activeAccentObj.primary }}
+                />
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <label htmlFor="z-wp-dim" style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  Background Dimming ({Math.round(bgDim * 100)}%)
+                </label>
+                <input
+                  id="z-wp-dim"
+                  type="range"
+                  min={0}
+                  max={0.85}
+                  step={0.05}
+                  value={bgDim}
+                  onChange={(e) => setBgDim(Number(e.target.value))}
+                  style={{ width: '100%', accentColor: activeAccentObj.primary }}
+                />
+              </div>
+            </div>
+
+            {/* Chat Bubble Style Selector */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Chat Bubble Style
+              </span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {BUBBLE_STYLES.map((bs) => (
+                  <button
+                    key={bs.id}
+                    type="button"
+                    className={`z-btn z-btn-sm ${bubbleStyle === bs.id ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                    onClick={() => setBubbleStyle(bs.id)}
+                  >
+                    {bs.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
