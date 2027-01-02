@@ -133,10 +133,14 @@ export interface Message {
   is_e2ee: boolean;
   key_version: number;
   media_url: string | null;
+  media_storage_path?: string | null;
   media_mime_type: string | null;
   media_size_bytes: number | null;
   media_duration_ms: number | null;
   media_filename: string | null;
+  is_view_once?: boolean;
+  view_once_opened_at?: string | null;
+  view_once_opened_by?: string | null;
   reply_to_id: string | null;
   forwarded_from_id: string | null;
   is_edited: boolean;

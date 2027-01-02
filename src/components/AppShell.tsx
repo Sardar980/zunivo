@@ -219,7 +219,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
             color: 'var(--text-muted)',
           }}
         >
-          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v4.0.1</span>
+          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v4.1.0</span>
           <span>Sardar Mobeen • Mobeen Digital Solutions</span>
         </div>
       </aside>
@@ -404,7 +404,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
               );
             })}
             <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-              ZUNIVO v4.0.1 • DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS
+              ZUNIVO v4.1.0 • DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS
             </div>
           </div>
         </div>

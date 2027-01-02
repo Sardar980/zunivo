@@ -3,8 +3,11 @@ import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import {
   bindDeviceIdToActiveKey,
+  createEncryptedHistoryKeyBundle,
   decryptEncryptedHistoryKeyBundleV2,
   getOrCreateDeviceIdentity,
+  loadRememberedMessageCeks,
+  loadRememberedV1ConversationKeys,
   rememberMessageCek,
   rememberV1ConversationKey,
   type DeviceIdentityKeys,
@@ -35,6 +38,7 @@ interface AuthContextValue {
   isOnline: boolean;
   refreshProfile: () => Promise<void>;
   reloadE2eeIdentity: () => Promise<void>;
+  syncKeysToOwnActiveDevices: () => Promise<number>;
   signOutCurrent: () => Promise<void>;
   signOutAllDevices: () => Promise<void>;
 }
@@ -53,6 +57,7 @@ const AuthContext = createContext<AuthContextValue>({
   isOnline: true,
   refreshProfile: async () => {},
   reloadE2eeIdentity: async () => {},
+  syncKeysToOwnActiveDevices: async () => 0,
   signOutCurrent: async () => {},
   signOutAllDevices: async () => {},
 });
@@ -146,34 +151,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const consumeApprovedKeyBundles = useCallback(
     async (uid: string, devId: string, keys: DeviceIdentityKeys): Promise<boolean> => {
-      const { data: bundles } = await supabase
-        .from('device_link_sessions')
-        .select('id, encrypted_key_sync_bundle')
-        .eq('user_id', uid)
-        .eq('requesting_device_id', devId)
-        .eq('status', 'approved')
-        .not('encrypted_key_sync_bundle', 'is', null)
-        .order('updated_at', { ascending: false })
-        .limit(5);
+      const [{ data: bundles }, { data: packets }] = await Promise.all([
+        supabase
+          .from('device_link_sessions')
+          .select('id, encrypted_key_sync_bundle')
+          .eq('user_id', uid)
+          .eq('requesting_device_id', devId)
+          .eq('status', 'approved')
+          .not('encrypted_key_sync_bundle', 'is', null)
+          .order('updated_at', { ascending: false })
+          .limit(5),
+        supabase
+          .from('device_key_sync_packets')
+          .select('id, encrypted_bundle')
+          .eq('user_id', uid)
+          .eq('target_device_id', devId)
+          .is('consumed_at', null)
+          .order('updated_at', { ascending: false })
+          .limit(10),
+      ]);
 
-      if (!bundles?.length) return false;
       let importedAny = false;
-      for (const row of bundles) {
-        const dec = await decryptEncryptedHistoryKeyBundleV2(
-          keys.privateKey,
-          devId,
-          row.encrypted_key_sync_bundle as unknown as EncryptedHistorySyncBundle,
-        );
-        if (dec) {
-          for (const [mid, cek] of Object.entries(dec.ceks)) {
-            await rememberMessageCek(uid, mid, cek);
-          }
-          for (const [tag, rawKey] of Object.entries(dec.v1ConvKeys)) {
-            const convPart = tag.split(':')[0];
-            if (convPart && rawKey) {
-              await rememberV1ConversationKey(uid, convPart, null, rawKey);
+      const allKeyCandidates = keys.historicalKeys?.length
+        ? keys.historicalKeys.map((k) => k.privateKey)
+        : [keys.privateKey];
+
+      const tryDecryptAndStore = async (rawBundle: EncryptedHistorySyncBundle): Promise<boolean> => {
+        for (const privKey of allKeyCandidates) {
+          const dec = await decryptEncryptedHistoryKeyBundleV2(privKey, devId, rawBundle);
+          if (dec) {
+            for (const [mid, cek] of Object.entries(dec.ceks)) {
+              await rememberMessageCek(uid, mid, cek);
             }
+            for (const [tag, rawKey] of Object.entries(dec.v1ConvKeys)) {
+              const convPart = tag.split(':')[0];
+              if (convPart && rawKey) {
+                await rememberV1ConversationKey(uid, convPart, null, rawKey);
+              }
+            }
+            return true;
           }
+        }
+        return false;
+      };
+
+      for (const row of bundles ?? []) {
+        const ok = await tryDecryptAndStore(row.encrypted_key_sync_bundle as unknown as EncryptedHistorySyncBundle);
+        if (ok) {
           await supabase
             .from('device_link_sessions')
             .update({ status: 'completed', updated_at: new Date().toISOString() })
@@ -181,6 +205,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           importedAny = true;
         }
       }
+
+      for (const pkt of packets ?? []) {
+        const ok = await tryDecryptAndStore(pkt.encrypted_bundle as unknown as EncryptedHistorySyncBundle);
+        if (ok) {
+          await supabase
+            .from('device_key_sync_packets')
+            .update({ consumed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+            .eq('id', pkt.id);
+          importedAny = true;
+        }
+      }
+
       if (importedAny) {
         setKeySyncVersion((v) => v + 1);
       }
@@ -188,6 +224,63 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
     [],
   );
+
+  /**
+   * Pushes locally held v2 message CEKs & derived v1 conversation keys via ECDH P-256 + AES-256-GCM
+   * to all OTHER active, non-revoked devices belonging to the same account (zero private keys leave this device).
+   */
+  const syncKeysToOwnActiveDevicesInternal = useCallback(
+    async (uid: string, myDevId: string, myKeys: DeviceIdentityKeys): Promise<number> => {
+      try {
+        const [ceks, v1Keys, { data: siblingDevs }] = await Promise.all([
+          loadRememberedMessageCeks(uid),
+          loadRememberedV1ConversationKeys(uid),
+          supabase
+            .from('user_devices')
+            .select('id, e2ee_identity_pub_jwk')
+            .eq('user_id', uid)
+            .eq('link_status', 'active')
+            .is('revoked_at', null)
+            .neq('id', myDevId),
+        ]);
+
+        const totalKeys = Object.keys(ceks).length + Object.keys(v1Keys).length;
+        if (totalKeys === 0 || !siblingDevs?.length) return 0;
+
+        let syncedDevices = 0;
+        for (const sib of siblingDevs) {
+          const pub = sib.e2ee_identity_pub_jwk as JsonWebKey | null;
+          if (!sib.id || !pub?.x || !pub?.y) continue;
+          const bundle = await createEncryptedHistoryKeyBundle(myKeys, sib.id, pub, ceks, v1Keys);
+          const { error } = await supabase.from('device_key_sync_packets').upsert(
+            {
+              user_id: uid,
+              source_device_id: myDevId,
+              target_device_id: sib.id,
+              encrypted_bundle: bundle as unknown as Record<string, unknown>,
+              key_count: totalKeys,
+              consumed_at: null,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'source_device_id,target_device_id' },
+          );
+          if (!error) syncedDevices += 1;
+        }
+        return syncedDevices;
+      } catch {
+        return 0;
+      }
+    },
+    [],
+  );
+
+  const syncKeysToOwnActiveDevices = useCallback(async (): Promise<number> => {
+    const uid = user?.id;
+    const devId = deviceIdRef.current;
+    const keys = e2eeKeysRef.current;
+    if (!uid || !devId || !keys) return 0;
+    return syncKeysToOwnActiveDevicesInternal(uid, devId, keys);
+  }, [user?.id, syncKeysToOwnActiveDevicesInternal]);
 
   const syncDeviceAndKeys = useCallback(async (uid: string) => {
     setE2eeReady(false);
@@ -248,10 +341,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         e2eeKeysRef.current = boundKeys;
         setE2eeKeys(boundKeys);
 
-        // Consume any ECDH-encrypted history key bundles delivered by Primary Device before marking ready
+        // Consume any ECDH-encrypted history key bundles delivered by Primary or sibling active devices before marking ready
         await consumeApprovedKeyBundles(uid, devId, boundKeys);
         setE2eeReady(true);
         setKeySyncVersion((v) => v + 1);
+        if (resolvedStatus === 'active') {
+          void syncKeysToOwnActiveDevicesInternal(uid, devId, boundKeys);
+        }
 
         const nowIso = new Date().toISOString();
 
@@ -312,7 +408,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               p_fcm_token: fcmToken,
               p_platform: 'android',
               p_device_name: deviceName,
-              p_app_version: '4.0.1',
+              p_app_version: '4.1.0',
             });
           },
           (deepLinkPath) => {
@@ -402,7 +498,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           p_fcm_token: pending.refreshedFcmToken,
           p_platform: 'android',
           p_device_name: 'ZUNIVO Android Device',
-          p_app_version: '4.0.1',
+          p_app_version: '4.1.0',
         });
       }
       if (pending.declinedCallId) {
@@ -486,6 +582,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setDeviceLinkStatus('active');
             await consumeApprovedKeyBundles(uid, myDevId, myKeys);
             setKeySyncVersion((v) => v + 1);
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'device_key_sync_packets', filter: `user_id=eq.${uid}` },
+        async (payload) => {
+          const row = payload.new as { target_device_id?: string | null; consumed_at?: string | null };
+          const myDevId = deviceIdRef.current;
+          const myKeys = e2eeKeysRef.current;
+          if (!myDevId || !myKeys) return;
+          if (row.target_device_id === myDevId && !row.consumed_at) {
+            await consumeApprovedKeyBundles(uid, myDevId, myKeys);
           }
         },
       )
@@ -614,6 +723,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isOnline,
         refreshProfile,
         reloadE2eeIdentity,
+        syncKeysToOwnActiveDevices,
         signOutCurrent,
         signOutAllDevices,
       }}

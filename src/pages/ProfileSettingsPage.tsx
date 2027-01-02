@@ -1118,7 +1118,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
           <BrandMark variant="vertical" size={64} showTagline />
           <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong>Brand &amp; Creator Information</strong>
-            <div>Product: ZUNIVO — Global Social Communication Super App (Version 4.0.1)</div>
+            <div>Product: ZUNIVO — Global Social Communication Super App (Version 4.1.0)</div>
             <div>Tagline: One World. Every Connection.</div>
             <div>Creator &amp; Owner: DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS</div>
             <div>Android Package ID: <span className="font-mono">com.mobeendigitalsolutions.zunivo</span></div>

@@ -17,6 +17,7 @@ import {
   Download,
   Edit3,
   Eraser,
+  Eye,
   EyeOff,
   FileText,
   Forward,
@@ -97,9 +98,25 @@ import {
   type AuthorizedTargetDevice,
   type E2eeV2Metadata,
 } from '../lib/e2ee';
+import {
+  canDeleteMessageForEveryone,
+  extractSendableMessageText,
+  hasSendableMessageContent,
+  isEmojiOnlyMessage,
+} from '../lib/messageComposer';
+import {
+  decryptMediaBlobMultiDevice,
+  encryptMediaBlobMultiDevice,
+  optimizeImageFile,
+  type E2eeMediaMetadata,
+} from '../lib/e2eeMedia';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmojiPickerPopover, QUICK_REACTIONS } from '../components/EmojiPickerPopover';
+import { MediaGalleryComposerModal, type StagedMediaItem } from '../components/MediaGalleryComposerModal';
+import { MediaLightboxModal, type ActiveLightboxMedia } from '../components/MediaLightboxModal';
 import { ReportModal } from '../components/ReportModal';
+import { VoiceMessagePlayer } from '../components/VoiceMessagePlayer';
+import { VoiceRecorderBar, type RecordedVoiceDraft } from '../components/VoiceRecorderBar';
 import { WallpaperPickerModal } from '../components/WallpaperPickerModal';
 import { EmptyState, LoadingBlock, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
 import type { BubbleStyle, Conversation, FriendDirectoryUser, Message, PublicProfile } from '../types/database';
@@ -150,13 +167,20 @@ function getBubbleRadius(style: BubbleStyle, isMine: boolean): string {
 }
 
 export const ChatsPage: React.FC = () => {
-  const { user, profile, e2eeKeys, deviceId, deviceLinkStatus, e2eeReady, keySyncVersion } = useAuth();
+  const { user, profile, e2eeKeys, deviceId, deviceLinkStatus, e2eeReady, keySyncVersion, syncKeysToOwnActiveDevices } = useAuth();
   const { startDirectCall, startGroupCall } = useCall();
   const { resolved, appearance } = useTheme();
   const [composerEmojiOpen, setComposerEmojiOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
   const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
+  const [stagedMedia, setStagedMedia] = useState<StagedMediaItem[]>([]);
+  const [mediaSending, setMediaSending] = useState(false);
+  const [lightboxMedia, setLightboxMedia] = useState<ActiveLightboxMedia | null>(null);
+  const [decryptedMediaUrls, setDecryptedMediaUrls] = useState<Record<string, string>>({});
+  const [voiceRecorderOpen, setVoiceRecorderOpen] = useState(false);
+  const [voiceSending, setVoiceSending] = useState(false);
+  const [viewOnceOpeningId, setViewOnceOpeningId] = useState<string | null>(null);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [latestPreviewMap, setLatestPreviewMap] = useState<Record<string, LatestPreviewInfo>>({});
@@ -177,7 +201,6 @@ export const ChatsPage: React.FC = () => {
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editingMsg, setEditingMsg] = useState<Message | null>(null);
   const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
-  const [recording, setRecording] = useState(false);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
 
   // Initial load vs silent background refresh (eliminates skeleton flicker permanently)
@@ -215,8 +238,13 @@ export const ChatsPage: React.FC = () => {
   const [reportTarget, setReportTarget] = useState<{ type: 'user' | 'message'; id: string; label: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const holdRecordTimerRef = useRef<number | null>(null);
+  const holdStartedRef = useRef(false);
+  const composerInputRef = useRef<HTMLTextAreaElement>(null);
+  const uploadCancelRef = useRef(false);
+  const ownDeviceKeySyncTimerRef = useRef<number | null>(null);
+  const decryptedMediaUrlsRef = useRef<Record<string, string>>({});
   const sharedKeyCacheRef = useRef<Record<string, CryptoKey>>({});
   const authorizedDevicesCacheRef = useRef<Record<string, { fetchedAt: number; devices: AuthorizedTargetDevice[] }>>({});
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -361,7 +389,7 @@ export const ChatsPage: React.FC = () => {
         .in('conversation_id', convIds),
       supabase
         .from('messages')
-        .select('id, conversation_id, sender_id, message_type, body, is_e2ee, deleted_for_everyone_at, media_filename, created_at')
+        .select('id, conversation_id, sender_id, message_type, body, is_e2ee, is_view_once, view_once_opened_at, deleted_for_everyone_at, media_filename, created_at')
         .in('conversation_id', convIds)
         .order('created_at', { ascending: false })
         .limit(Math.min(convIds.length * 4, 160)),
@@ -370,7 +398,7 @@ export const ChatsPage: React.FC = () => {
     // Build latest-message preview per conversation (WhatsApp inbox style)
     const previewMap: Record<string, LatestPreviewInfo> = {};
     for (const rm of (recentMsgs ?? []) as unknown as Array<
-      Pick<Message, 'id' | 'conversation_id' | 'sender_id' | 'message_type' | 'body' | 'is_e2ee' | 'deleted_for_everyone_at' | 'media_filename' | 'created_at'>
+      Pick<Message, 'id' | 'conversation_id' | 'sender_id' | 'message_type' | 'body' | 'is_e2ee' | 'is_view_once' | 'view_once_opened_at' | 'deleted_for_everyone_at' | 'media_filename' | 'created_at'>
     >) {
       if (!previewMap[rm.conversation_id]) {
         const cachedDec = getCachedDecryptedMap(rm.conversation_id)[rm.id];
@@ -734,6 +762,12 @@ export const ChatsPage: React.FC = () => {
               changed = true;
             }
           }
+        }
+        if (changed && deviceLinkStatus === 'active') {
+          if (ownDeviceKeySyncTimerRef.current) window.clearTimeout(ownDeviceKeySyncTimerRef.current);
+          ownDeviceKeySyncTimerRef.current = window.setTimeout(() => {
+            void syncKeysToOwnActiveDevices();
+          }, 900);
         }
         if (changed || Object.keys(existingDec).length > 0) {
           setCachedDecryptedMap(convId, existingDec);
@@ -1153,14 +1187,16 @@ export const ChatsPage: React.FC = () => {
     }
   };
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeConv || !user?.id || !composerText.trim()) return;
-    const text = composerText.trim();
+  const handleSendMessage = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const domVal = composerInputRef.current?.value;
+    const text = extractSendableMessageText(composerText, domVal);
+    if (!activeConv || !user?.id || !hasSendableMessageContent(text)) return;
 
     if (editingMsg) {
       const targetId = editingMsg.id;
       setEditingMsg(null);
+      if (composerInputRef.current) composerInputRef.current.value = '';
       handleComposerChange('');
       // Optimistically update edited bubble immediately
       setMessages((prev) => {
@@ -1181,6 +1217,10 @@ export const ChatsPage: React.FC = () => {
     }
 
     const replyId = replyTo?.id ?? null;
+    if (composerInputRef.current) {
+      composerInputRef.current.value = '';
+      composerInputRef.current.style.height = 'auto';
+    }
     handleComposerChange('');
     setReplyTo(null);
     await sendTextMessageInternal(text, activeConv, { replyToId: replyId });
@@ -1458,43 +1498,265 @@ export const ChatsPage: React.FC = () => {
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeConv || !user?.id) return;
-    setAttachMenuOpen(false);
-    setSyncingBg(true);
-    const path = `${user.id}/${activeConv.id}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const { error: upErr } = await supabase.storage.from('chat-media').upload(path, file);
-    if (upErr) {
-      setSyncingBg(false);
-      setFeedback({ type: 'danger', text: `Upload failed: ${upErr.message}` });
-      return;
-    }
-    const { data: signed } = await supabase.storage.from('chat-media').createSignedUrl(path, 60 * 60 * 24 * 7);
-    const msgType = file.type.startsWith('image/')
-      ? 'image'
-      : file.type.startsWith('video/')
-        ? 'video'
-        : 'document';
+  // Clean up decrypted blob URLs on unmount to avoid memory leaks on mobile
+  useEffect(() => {
+    return () => {
+      for (const u of Object.values(decryptedMediaUrlsRef.current)) {
+        if (u.startsWith('blob:')) {
+          try { URL.revokeObjectURL(u); } catch { /* ignore */ }
+        }
+      }
+      decryptedMediaUrlsRef.current = {};
+      if (ownDeviceKeySyncTimerRef.current) {
+        window.clearTimeout(ownDeviceKeySyncTimerRef.current);
+      }
+      if (holdRecordTimerRef.current) {
+        window.clearTimeout(holdRecordTimerRef.current);
+      }
+    };
+  }, []);
 
-    const { data: mediaMsg, error: insErr } = await supabase
-      .from('messages')
-      .insert({
-        conversation_id: activeConv.id,
-        sender_id: user.id,
-        message_type: msgType,
-        body: file.name,
-        media_url: signed?.signedUrl ?? path,
-        media_mime_type: file.type,
-        media_size_bytes: file.size,
-        media_filename: file.name,
-      })
-      .select('*')
-      .single();
-    setSyncingBg(false);
-    if (insErr) {
-      setFeedback({ type: 'danger', text: `Attachment send failed: ${insErr.message}` });
-    } else if (mediaMsg) {
+  const resolveDecryptedMediaUrl = useCallback(
+    async (msg: Message): Promise<string | null> => {
+      if (msg.is_view_once || msg.deleted_for_everyone_at) return null;
+      const cached = decryptedMediaUrlsRef.current[msg.id];
+      if (cached) return cached;
+
+      const meta = (msg.metadata ?? {}) as { e2ee_media?: E2eeMediaMetadata; storage_path?: string };
+      const storagePath = msg.media_storage_path || meta.storage_path || null;
+
+      if (meta.e2ee_media && storagePath) {
+        if (!e2eeKeys || !e2eeReady) return null;
+        const { data: signed, error: signErr } = await supabase.storage
+          .from('chat-media')
+          .createSignedUrl(storagePath, 3600);
+        if (signErr || !signed?.signedUrl) return null;
+        try {
+          const resp = await fetch(signed.signedUrl);
+          if (!resp.ok) return null;
+          const encryptedBuffer = await resp.arrayBuffer();
+          const localKeyring = e2eeKeys.historicalKeys?.length
+            ? e2eeKeys.historicalKeys
+            : [{ deviceId, privateKey: e2eeKeys.privateKey, keyId: e2eeKeys.keyId ?? 'active' }];
+          const dec = await decryptMediaBlobMultiDevice({
+            encryptedBuffer,
+            conversationId: msg.conversation_id,
+            myDeviceId: deviceId ?? '',
+            myPrivateKey: e2eeKeys.privateKey,
+            e2eeMedia: meta.e2ee_media,
+            historicalKeys: localKeyring,
+          });
+          if (!dec.ok) return null;
+          const blobUrl = URL.createObjectURL(dec.blob);
+          decryptedMediaUrlsRef.current[msg.id] = blobUrl;
+          setDecryptedMediaUrls((prev) => ({ ...prev, [msg.id]: blobUrl }));
+          return blobUrl;
+        } catch {
+          return null;
+        }
+      }
+
+      if (storagePath && !msg.media_url) {
+        const { data: signed } = await supabase.storage
+          .from('chat-media')
+          .createSignedUrl(storagePath, 3600);
+        if (signed?.signedUrl) {
+          decryptedMediaUrlsRef.current[msg.id] = signed.signedUrl;
+          setDecryptedMediaUrls((prev) => ({ ...prev, [msg.id]: signed.signedUrl }));
+          return signed.signedUrl;
+        }
+      }
+      return msg.media_url ?? null;
+    },
+    [deviceId, e2eeKeys, e2eeReady],
+  );
+
+  // Lazily decrypt visible non-View-Once E2EE image/video attachments whenever messages or keyring updates
+  useEffect(() => {
+    if (!e2eeKeys || !e2eeReady || messages.length === 0) return;
+    let cancelled = false;
+    const targets = messages.filter((m) => {
+      if (m.is_view_once || m.deleted_for_everyone_at) return false;
+      if (m.message_type !== 'image' && m.message_type !== 'video') return false;
+      if (decryptedMediaUrlsRef.current[m.id]) return false;
+      const meta = (m.metadata ?? {}) as { e2ee_media?: E2eeMediaMetadata; storage_path?: string };
+      return Boolean(meta.e2ee_media && (m.media_storage_path || meta.storage_path));
+    });
+    if (targets.length === 0) return;
+
+    void (async () => {
+      for (const m of targets) {
+        if (cancelled) break;
+        await resolveDecryptedMediaUrl(m);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [messages, e2eeKeys, e2eeReady, keySyncVersion, resolveDecryptedMediaUrl]);
+
+  const stageFilesForGallery = (files: FileList) => {
+    if (!files || files.length === 0) return;
+    setAttachMenuOpen(false);
+    const created: StagedMediaItem[] = Array.from(files)
+      .slice(0, 12)
+      .map((file, idx) => {
+        const kind: StagedMediaItem['kind'] = file.type.startsWith('image/')
+          ? 'image'
+          : file.type.startsWith('video/')
+            ? 'video'
+            : 'document';
+        const previewUrl = kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : null;
+        return {
+          id: `media-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+          file,
+          kind,
+          previewUrl,
+          caption: '',
+          viewOnce: false,
+          status: 'ready',
+          progress: 0,
+        };
+      });
+    setStagedMedia((prev) => [...prev, ...created]);
+    setMediaGalleryOpen(true);
+  };
+
+  const closeMediaGallery = () => {
+    if (mediaSending) return;
+    for (const item of stagedMedia) {
+      if (item.previewUrl) {
+        try { URL.revokeObjectURL(item.previewUrl); } catch { /* ignore */ }
+      }
+    }
+    setStagedMedia([]);
+    setMediaGalleryOpen(false);
+  };
+
+  const uploadSingleStagedItem = async (item: StagedMediaItem): Promise<boolean> => {
+    if (!activeConv || !user?.id) return false;
+    if (uploadCancelRef.current) {
+      setStagedMedia((prev) =>
+        prev.map((s) => (s.id === item.id ? { ...s, status: 'cancelled', progress: 0 } : s)),
+      );
+      return false;
+    }
+
+    setStagedMedia((prev) =>
+      prev.map((s) => (s.id === item.id ? { ...s, status: 'uploading', progress: 15, error: undefined } : s)),
+    );
+
+    try {
+      // 1. Optimize gallery photos client-side without sacrificing visual clarity
+      const optimized = item.kind === 'image'
+        ? await optimizeImageFile(item.file)
+        : { blob: item.file, mimeType: item.file.type || 'application/octet-stream', filename: item.file.name };
+
+      if (uploadCancelRef.current) {
+        setStagedMedia((prev) =>
+          prev.map((s) => (s.id === item.id ? { ...s, status: 'cancelled', progress: 0 } : s)),
+        );
+        return false;
+      }
+
+      setStagedMedia((prev) => prev.map((s) => (s.id === item.id ? { ...s, progress: 38 } : s)));
+
+      const useE2ee = Boolean(activeConv.is_e2ee_enabled && e2eeKeys && deviceId);
+      let uploadBlob: Blob = optimized.blob;
+      let e2eeMedia: E2eeMediaMetadata | null = null;
+
+      if (useE2ee && e2eeKeys && deviceId) {
+        const targetDevices = await fetchAuthorizedDevices(activeConv.id, true);
+        const enc = await encryptMediaBlobMultiDevice({
+          blob: optimized.blob,
+          mimeType: optimized.mimeType,
+          conversationId: activeConv.id,
+          senderDeviceId: deviceId,
+          senderKeys: e2eeKeys,
+          targetDevices,
+        });
+        uploadBlob = enc.encryptedBlob;
+        e2eeMedia = enc.e2eeMedia;
+      }
+
+      if (uploadCancelRef.current) {
+        setStagedMedia((prev) =>
+          prev.map((s) => (s.id === item.id ? { ...s, status: 'cancelled', progress: 0 } : s)),
+        );
+        return false;
+      }
+
+      setStagedMedia((prev) => prev.map((s) => (s.id === item.id ? { ...s, progress: 65 } : s)));
+
+      const safeName = optimized.filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = `${user.id}/${activeConv.id}/${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${safeName}${useE2ee ? '.enc' : ''}`;
+      const { error: upErr } = await supabase.storage.from('chat-media').upload(path, uploadBlob, {
+        contentType: useE2ee ? 'application/octet-stream' : optimized.mimeType,
+      });
+      if (upErr) {
+        setStagedMedia((prev) =>
+          prev.map((s) => (s.id === item.id ? { ...s, status: 'failed', progress: 0, error: upErr.message } : s)),
+        );
+        return false;
+      }
+
+      setStagedMedia((prev) => prev.map((s) => (s.id === item.id ? { ...s, progress: 85 } : s)));
+
+      // View Once items NEVER store a direct media_url; normal E2EE items decrypt on-demand via signed URLs
+      let directSignedUrl: string | null = null;
+      if (!item.viewOnce && !useE2ee) {
+        const { data: signed } = await supabase.storage.from('chat-media').createSignedUrl(path, 3600);
+        directSignedUrl = signed?.signedUrl ?? null;
+      }
+
+      const canViewOnce = item.viewOnce && (item.kind === 'image' || item.kind === 'video');
+      const caption = item.caption.trim();
+      const metadataPayload: Record<string, unknown> = {
+        storage_path: path,
+        ...(caption ? { caption } : {}),
+        ...(e2eeMedia ? { e2ee_media: e2eeMedia } : {}),
+      };
+
+      const { data: mediaMsg, error: insErr } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: activeConv.id,
+          sender_id: user.id,
+          message_type: item.kind,
+          body: caption || (canViewOnce ? `View Once ${item.kind === 'image' ? 'Photo' : 'Video'}` : optimized.filename),
+          is_e2ee: useE2ee,
+          is_view_once: canViewOnce,
+          media_url: directSignedUrl,
+          media_storage_path: path,
+          media_mime_type: optimized.mimeType,
+          media_size_bytes: optimized.blob.size,
+          media_filename: optimized.filename,
+          metadata: metadataPayload,
+        })
+        .select('*')
+        .single();
+
+      if (insErr || !mediaMsg) {
+        // Clean up orphaned blob if DB insert failed
+        void supabase.storage.from('chat-media').remove([path]);
+        setStagedMedia((prev) =>
+          prev.map((s) =>
+            s.id === item.id
+              ? { ...s, status: 'failed', progress: 0, error: insErr?.message ?? 'Failed to save message.' }
+              : s,
+          ),
+        );
+        return false;
+      }
+
+      // Immediately cache decrypted local preview URL for non-View-Once sender display
+      if (!canViewOnce && (item.kind === 'image' || item.kind === 'video')) {
+        const localUrl = URL.createObjectURL(optimized.blob);
+        decryptedMediaUrlsRef.current[mediaMsg.id] = localUrl;
+        setDecryptedMediaUrls((prev) => ({ ...prev, [mediaMsg.id]: localUrl }));
+      }
+
       await supabase.from('conversations').update({ last_message_at: new Date().toISOString() }).eq('id', activeConv.id);
       void dispatchVerifiedNotification({ eventType: 'message', messageId: mediaMsg.id });
       setMessages((prev) => {
@@ -1502,62 +1764,290 @@ export const ChatsPage: React.FC = () => {
         setCachedConversationMessages(activeConv.id, next);
         return next;
       });
+      setStagedMedia((prev) =>
+        prev.map((s) => (s.id === item.id ? { ...s, status: 'sent', progress: 100 } : s)),
+      );
       scrollToBottom('smooth');
+      return true;
+    } catch (err) {
+      setStagedMedia((prev) =>
+        prev.map((s) =>
+          s.id === item.id
+            ? { ...s, status: 'failed', progress: 0, error: err instanceof Error ? err.message : 'Upload failed.' }
+            : s,
+        ),
+      );
+      return false;
     }
-    e.target.value = '';
   };
 
-  const toggleVoiceRecord = async () => {
+  const handleSendStagedMedia = async () => {
+    if (!activeConv || !user?.id || mediaSending) return;
+    const toSend = stagedMedia.filter((i) => i.status === 'ready' || i.status === 'failed' || i.status === 'cancelled');
+    if (toSend.length === 0) return;
+    uploadCancelRef.current = false;
+    setMediaSending(true);
+    let allOk = true;
+    for (const item of toSend) {
+      if (uploadCancelRef.current) {
+        allOk = false;
+        break;
+      }
+      const ok = await uploadSingleStagedItem(item);
+      if (!ok) allOk = false;
+    }
+    setMediaSending(false);
+    if (allOk && !uploadCancelRef.current) {
+      for (const item of stagedMedia) {
+        if (item.previewUrl) {
+          try { URL.revokeObjectURL(item.previewUrl); } catch { /* ignore */ }
+        }
+      }
+      setStagedMedia([]);
+      setMediaGalleryOpen(false);
+    }
+  };
+
+  const handleRetryStagedItem = async (id: string) => {
+    const item = stagedMedia.find((s) => s.id === id);
+    if (!item || mediaSending) return;
+    uploadCancelRef.current = false;
+    setMediaSending(true);
+    await uploadSingleStagedItem(item);
+    setMediaSending(false);
+  };
+
+  const handleCancelMediaUpload = () => {
+    uploadCancelRef.current = true;
+    setFeedback({ type: 'info', text: 'Cancelling remaining uploads...' });
+  };
+
+  const handleSendRecordedVoice = async (draft: RecordedVoiceDraft) => {
     if (!activeConv || !user?.id) return;
-    if (recording && mediaRecorderRef.current) {
-      mediaRecorderRef.current.stop();
-      setRecording(false);
+    setVoiceSending(true);
+    try {
+      const useE2ee = Boolean(activeConv.is_e2ee_enabled && e2eeKeys && deviceId);
+      let uploadBlob: Blob = draft.blob;
+      let e2eeMedia: E2eeMediaMetadata | null = null;
+
+      if (useE2ee && e2eeKeys && deviceId) {
+        const targetDevices = await fetchAuthorizedDevices(activeConv.id, true);
+        const enc = await encryptMediaBlobMultiDevice({
+          blob: draft.blob,
+          mimeType: draft.mimeType,
+          conversationId: activeConv.id,
+          senderDeviceId: deviceId,
+          senderKeys: e2eeKeys,
+          targetDevices,
+        });
+        uploadBlob = enc.encryptedBlob;
+        e2eeMedia = enc.e2eeMedia;
+      }
+
+      const ext = draft.mimeType.includes('mp4') ? 'm4a' : draft.mimeType.includes('ogg') ? 'ogg' : 'webm';
+      const path = `${user.id}/${activeConv.id}/voice_${Date.now()}.${ext}${useE2ee ? '.enc' : ''}`;
+      const { error: upErr } = await supabase.storage.from('chat-media').upload(path, uploadBlob, {
+        contentType: useE2ee ? 'application/octet-stream' : draft.mimeType,
+      });
+      if (upErr) {
+        setFeedback({ type: 'danger', text: `Voice upload failed: ${upErr.message}` });
+        return;
+      }
+
+      let directSignedUrl: string | null = null;
+      if (!draft.viewOnce && !useE2ee) {
+        const { data: signed } = await supabase.storage.from('chat-media').createSignedUrl(path, 3600);
+        directSignedUrl = signed?.signedUrl ?? null;
+      }
+
+      const { data: voiceMsg, error: insErr } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: activeConv.id,
+          sender_id: user.id,
+          message_type: 'voice',
+          body: draft.viewOnce ? 'View Once Voice Message' : 'Voice message',
+          is_e2ee: useE2ee,
+          is_view_once: draft.viewOnce,
+          media_url: directSignedUrl,
+          media_storage_path: path,
+          media_mime_type: draft.mimeType,
+          media_size_bytes: draft.blob.size,
+          media_duration_ms: draft.durationMs,
+          media_filename: `voice_${Date.now()}.${ext}`,
+          metadata: {
+            storage_path: path,
+            waveform: draft.waveform,
+            ...(e2eeMedia ? { e2ee_media: e2eeMedia } : {}),
+          },
+        })
+        .select('*')
+        .single();
+
+      if (insErr || !voiceMsg) {
+        void supabase.storage.from('chat-media').remove([path]);
+        setFeedback({ type: 'danger', text: insErr?.message ?? 'Could not send voice message.' });
+        return;
+      }
+
+      if (!draft.viewOnce) {
+        const localUrl = URL.createObjectURL(draft.blob);
+        decryptedMediaUrlsRef.current[voiceMsg.id] = localUrl;
+        setDecryptedMediaUrls((prev) => ({ ...prev, [voiceMsg.id]: localUrl }));
+      }
+
+      await supabase.from('conversations').update({ last_message_at: new Date().toISOString() }).eq('id', activeConv.id);
+      void dispatchVerifiedNotification({ eventType: 'message', messageId: voiceMsg.id });
+      setMessages((prev) => {
+        const next = upsertRealtimeMessage(prev, voiceMsg as unknown as Message);
+        setCachedConversationMessages(activeConv.id, next);
+        return next;
+      });
+      setVoiceRecorderOpen(false);
+      scrollToBottom('smooth');
+    } finally {
+      setVoiceSending(false);
+    }
+  };
+
+  const handleOpenViewOnce = async (msg: Message): Promise<string | null> => {
+    if (!user?.id || viewOnceOpeningId === msg.id) return null;
+    if (msg.sender_id === user.id) {
+      setFeedback({ type: 'info', text: 'View Once media is sealed after sending and can only be opened once by the recipient.' });
+      return null;
+    }
+    if (msg.view_once_opened_at) {
+      setFeedback({ type: 'info', text: 'This View Once item has already been opened and expired.' });
+      return null;
+    }
+
+    setViewOnceOpeningId(msg.id);
+    try {
+      const { data, error } = await supabase.rpc('consume_view_once_message', {
+        p_message_id: msg.id,
+        p_device_id: deviceId ?? null,
+      });
+      if (error || !data) {
+        setFeedback({ type: 'danger', text: error?.message ?? 'Could not open View Once media.' });
+        return null;
+      }
+      const res = data as {
+        ok: boolean;
+        reason?: string;
+        opened_at?: string;
+        media_storage_path?: string | null;
+        media_mime_type?: string | null;
+        media_filename?: string | null;
+        e2ee_media?: E2eeMediaMetadata | null;
+      };
+
+      if (!res.ok) {
+        if (res.reason === 'already_opened' && res.opened_at) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === msg.id ? { ...m, view_once_opened_at: res.opened_at ?? new Date().toISOString() } : m)),
+          );
+          setFeedback({ type: 'info', text: 'This View Once item was already opened.' });
+        } else if (res.reason === 'sender_sealed') {
+          setFeedback({ type: 'info', text: 'View Once media can only be opened by the recipient.' });
+        } else {
+          setFeedback({ type: 'danger', text: 'This View Once item is no longer available.' });
+        }
+        return null;
+      }
+
+      const storagePath = res.media_storage_path;
+      if (!storagePath) {
+        setFeedback({ type: 'danger', text: 'View Once media file is no longer available.' });
+        return null;
+      }
+
+      // 60-second short-lived signed URL — NEVER a permanent public URL
+      const { data: signed, error: signErr } = await supabase.storage
+        .from('chat-media')
+        .createSignedUrl(storagePath, 60);
+      if (signErr || !signed?.signedUrl) {
+        setFeedback({ type: 'danger', text: 'Could not authorize ephemeral View Once download.' });
+        return null;
+      }
+
+      const resp = await fetch(signed.signedUrl);
+      if (!resp.ok) {
+        setFeedback({ type: 'danger', text: 'View Once media download failed.' });
+        return null;
+      }
+      const rawBuf = await resp.arrayBuffer();
+
+      let blob: Blob;
+      if (res.e2ee_media) {
+        if (!e2eeKeys || !e2eeReady) {
+          setFeedback({ type: 'danger', text: 'Device encryption keys are not ready to decrypt this View Once item.' });
+          return null;
+        }
+        const localKeyring = e2eeKeys.historicalKeys?.length
+          ? e2eeKeys.historicalKeys
+          : [{ deviceId, privateKey: e2eeKeys.privateKey, keyId: e2eeKeys.keyId ?? 'active' }];
+        const dec = await decryptMediaBlobMultiDevice({
+          encryptedBuffer: rawBuf,
+          conversationId: msg.conversation_id,
+          myDeviceId: deviceId ?? '',
+          myPrivateKey: e2eeKeys.privateKey,
+          e2eeMedia: res.e2ee_media,
+          historicalKeys: localKeyring,
+        });
+        if (!dec.ok) {
+          setFeedback({ type: 'danger', text: 'Could not decrypt this View Once item on this device.' });
+          return null;
+        }
+        blob = dec.blob;
+      } else {
+        blob = new Blob([rawBuf], { type: res.media_mime_type || 'application/octet-stream' });
+      }
+
+      const ephemeralUrl = URL.createObjectURL(blob);
+      const openedStamp = res.opened_at ?? new Date().toISOString();
+      setMessages((prev) => {
+        const next = prev.map((m) =>
+          m.id === msg.id ? { ...m, view_once_opened_at: openedStamp, view_once_opened_by: user.id, media_url: null } : m,
+        );
+        if (activeConvId) setCachedConversationMessages(activeConvId, next);
+        return next;
+      });
+
+      // Best-effort storage cleanup after download is held strictly in memory
+      setTimeout(() => {
+        void supabase.storage.from('chat-media').remove([storagePath]);
+      }, 2500);
+
+      if (msg.message_type === 'image' || msg.message_type === 'video') {
+        const meta = (msg.metadata ?? {}) as { caption?: string };
+        setLightboxMedia({
+          kind: msg.message_type,
+          src: ephemeralUrl,
+          filename: res.media_filename || msg.media_filename || 'view-once',
+          caption: meta.caption,
+          isViewOnce: true,
+          isE2ee: Boolean(res.e2ee_media || msg.is_e2ee),
+          revokeOnClose: true,
+        });
+      }
+      return ephemeralUrl;
+    } finally {
+      setViewOnceOpeningId(null);
+    }
+  };
+
+  const handleDownloadDocument = async (msg: Message) => {
+    const url = await resolveDecryptedMediaUrl(msg);
+    if (!url) {
+      setFeedback({ type: 'danger', text: 'Could not decrypt or download this document on this device.' });
       return;
     }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      mr.ondataavailable = (ev) => audioChunksRef.current.push(ev.data);
-      mr.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-        const path = `${user.id}/${activeConv.id}/voice_${Date.now()}.webm`;
-        const { error: upErr } = await supabase.storage.from('chat-media').upload(path, blob);
-        if (!upErr) {
-          const { data: signed } = await supabase.storage.from('chat-media').createSignedUrl(path, 60 * 60 * 24 * 7);
-          const { data: voiceMsg } = await supabase
-            .from('messages')
-            .insert({
-              conversation_id: activeConv.id,
-              sender_id: user.id,
-              message_type: 'voice',
-              body: 'Voice message',
-              media_url: signed?.signedUrl ?? path,
-              media_mime_type: 'audio/webm',
-              media_size_bytes: blob.size,
-            })
-            .select('*')
-            .single();
-          if (voiceMsg) {
-            void dispatchVerifiedNotification({ eventType: 'message', messageId: voiceMsg.id });
-            setMessages((prev) => {
-              const next = upsertRealtimeMessage(prev, voiceMsg as unknown as Message);
-              setCachedConversationMessages(activeConv.id, next);
-              return next;
-            });
-            scrollToBottom('smooth');
-          }
-        } else {
-          setFeedback({ type: 'danger', text: `Voice upload failed: ${upErr.message}` });
-        }
-      };
-      mediaRecorderRef.current = mr;
-      mr.start();
-      setRecording(true);
-    } catch {
-      setFeedback({ type: 'danger', text: 'Microphone permission denied or unavailable on this device.' });
-    }
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = msg.media_filename || 'zunivo-document';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   };
 
   const handleReact = async (msgId: string, emoji: string) => {
@@ -1638,9 +2128,35 @@ export const ChatsPage: React.FC = () => {
           });
         }
       } else if (pendingConfirm.kind === 'delete_for_everyone') {
-        const { error } = await supabase.rpc('delete_message_for_everyone', { p_message_id: pendingConfirm.msg.id });
-        if (error) setFeedback({ type: 'danger', text: error.message });
-        else {
+        const { data: delRes, error } = await supabase.rpc('delete_message_for_everyone', {
+          p_message_id: pendingConfirm.msg.id,
+        });
+        if (error) {
+          setFeedback({ type: 'danger', text: error.message });
+        } else {
+          const storagePath = (delRes as { media_storage_path?: string | null } | null)?.media_storage_path;
+          if (storagePath) {
+            void supabase.storage.from('chat-media').remove([storagePath]);
+          }
+          const deletedAt = new Date().toISOString();
+          setMessages((prev) => {
+            const next = prev.map((m) =>
+              m.id === pendingConfirm.msg.id
+                ? {
+                    ...m,
+                    deleted_for_everyone_at: deletedAt,
+                    body: null,
+                    ciphertext: null,
+                    iv: null,
+                    media_url: null,
+                    media_storage_path: null,
+                    reactions: [],
+                  }
+                : m,
+            );
+            if (activeConvId) setCachedConversationMessages(activeConvId, next);
+            return next;
+          });
           setFeedback({ type: 'success', text: 'Message deleted for everyone in this conversation.' });
           if (activeConvId) void fetchMessagesForConversation(activeConvId, { silent: true });
         }
@@ -1851,7 +2367,7 @@ export const ChatsPage: React.FC = () => {
       case 'delete_for_everyone':
         return {
           title: 'Delete message for everyone?',
-          description: 'This permanently clears the message text, ciphertext, attachments, and reactions for all participants (available within 60 minutes of sending).',
+          description: 'This permanently clears the message text, ciphertext, attachments, and reactions for all participants (available within 96 hours / 4 days of sending).',
           confirmLabel: 'Delete for Everyone',
           danger: true,
         };
@@ -2275,9 +2791,18 @@ export const ChatsPage: React.FC = () => {
                     const repliedMsg = m.reply_to_id ? messageById[m.reply_to_id] : null;
                     const isReadByPeer = Boolean(m.receipts?.some((r) => r.user_id !== user.id && r.read_at));
                     const isOptimistic = m._optimisticStatus === 'sending' || m._optimisticStatus === 'failed';
-                    const canDeleteForEveryone =
-                      isMine && !isOptimistic && !m.deleted_for_everyone_at && Date.now() - new Date(m.created_at).getTime() <= 60 * 60 * 1000;
+                    const canDeleteForEveryone = !isOptimistic && canDeleteMessageForEveryone(m, user.id);
                     const meta = (m.metadata ?? {}) as Record<string, unknown>;
+                    const mediaSrc = !m.is_view_once ? (decryptedMediaUrls[m.id] || m.media_url || null) : null;
+                    const captionText = typeof meta.caption === 'string' && meta.caption.trim().length > 0 ? meta.caption.trim() : null;
+                    const emojiOnly = !m.deleted_for_everyone_at && m.message_type === 'text' && isEmojiOnlyMessage(text);
+                    const showTextBody =
+                      Boolean(m.deleted_for_everyone_at) ||
+                      (m.message_type !== 'poll' &&
+                        m.message_type !== 'contact' &&
+                        m.message_type !== 'voice' &&
+                        m.message_type !== 'document' &&
+                        ((m.message_type !== 'image' && m.message_type !== 'video') || Boolean(captionText)));
 
                     return (
                       <div
@@ -2332,20 +2857,158 @@ export const ChatsPage: React.FC = () => {
                             </div>
                           )}
 
-                          {/* Rich Media & Special Message Types */}
-                          {!m.deleted_for_everyone_at && m.message_type === 'image' && m.media_url && (
-                            <img src={m.media_url} alt={m.media_filename ?? 'Image'} style={{ borderRadius: 10, marginBottom: 6, maxHeight: 260 }} />
+                          {/* View Once Photo / Video Card */}
+                          {!m.deleted_for_everyone_at &&
+                            m.is_view_once &&
+                            (m.message_type === 'image' || m.message_type === 'video') && (
+                              <button
+                                type="button"
+                                disabled={viewOnceOpeningId === m.id || Boolean(m.view_once_opened_at)}
+                                onClick={() => void handleOpenViewOnce(m)}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  width: '100%',
+                                  padding: '8px 11px',
+                                  marginBottom: captionText ? 6 : 2,
+                                  borderRadius: 10,
+                                  background: m.view_once_opened_at ? 'rgba(0,0,0,0.16)' : 'rgba(139, 92, 246, 0.22)',
+                                  border: m.view_once_opened_at
+                                    ? '1px dashed rgba(255,255,255,0.22)'
+                                    : '1px solid rgba(167, 139, 250, 0.55)',
+                                  color: 'inherit',
+                                  fontSize: 'var(--text-xs)',
+                                  fontWeight: 700,
+                                  cursor: m.view_once_opened_at ? 'default' : 'pointer',
+                                  opacity: m.view_once_opened_at ? 0.72 : 1,
+                                }}
+                              >
+                                <Eye size={15} />
+                                <span style={{ flex: 1, textAlign: 'left' }}>
+                                  {viewOnceOpeningId === m.id
+                                    ? 'Decrypting View Once...'
+                                    : m.view_once_opened_at
+                                      ? `Opened • View Once ${m.message_type === 'image' ? 'Photo' : 'Video'}`
+                                      : isMine
+                                        ? `View Once ${m.message_type === 'image' ? 'Photo' : 'Video'} (Sealed)`
+                                        : `Tap to open View Once ${m.message_type === 'image' ? 'Photo' : 'Video'}`}
+                                </span>
+                                <span style={{ fontSize: 10, opacity: 0.85 }}>①</span>
+                              </button>
+                            )}
+
+                          {/* Normal E2EE / Standard Image */}
+                          {!m.deleted_for_everyone_at && !m.is_view_once && m.message_type === 'image' && (
+                            mediaSrc ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLightboxMedia({
+                                    kind: 'image',
+                                    src: mediaSrc,
+                                    filename: m.media_filename ?? 'zunivo-photo.jpg',
+                                    caption: captionText ?? undefined,
+                                    isViewOnce: false,
+                                    isE2ee: Boolean(m.is_e2ee),
+                                  })
+                                }
+                                style={{ padding: 0, border: 'none', background: 'transparent', display: 'block', marginBottom: captionText ? 6 : 2, cursor: 'zoom-in', maxWidth: '100%' }}
+                                aria-label="View full-screen image"
+                              >
+                                <img
+                                  src={mediaSrc}
+                                  alt={m.media_filename ?? 'Shared photo'}
+                                  style={{ borderRadius: 10, maxHeight: 280, maxWidth: '100%', objectFit: 'cover', display: 'block' }}
+                                />
+                              </button>
+                            ) : (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px', borderRadius: 10, background: 'rgba(0,0,0,0.18)', fontSize: 'var(--text-xs)', marginBottom: 4 }}>
+                                <Lock size={13} /> Decrypting encrypted photo...
+                              </div>
+                            )
                           )}
-                          {!m.deleted_for_everyone_at && m.message_type === 'video' && m.media_url && (
-                            <video src={m.media_url} controls style={{ borderRadius: 10, marginBottom: 6, maxHeight: 260, width: '100%' }} />
+
+                          {/* Normal E2EE / Standard Video */}
+                          {!m.deleted_for_everyone_at && !m.is_view_once && m.message_type === 'video' && (
+                            mediaSrc ? (
+                              <div style={{ position: 'relative', marginBottom: captionText ? 6 : 2 }}>
+                                <video
+                                  src={mediaSrc}
+                                  controls
+                                  playsInline
+                                  style={{ borderRadius: 10, maxHeight: 280, width: '100%', display: 'block' }}
+                                />
+                                <button
+                                  type="button"
+                                  className="z-btn z-btn-secondary z-btn-sm"
+                                  onClick={() =>
+                                    setLightboxMedia({
+                                      kind: 'video',
+                                      src: mediaSrc,
+                                      filename: m.media_filename ?? 'zunivo-video.mp4',
+                                      caption: captionText ?? undefined,
+                                      isViewOnce: false,
+                                      isE2ee: Boolean(m.is_e2ee),
+                                    })
+                                  }
+                                  style={{ marginTop: 4, fontSize: 10.5, padding: '2px 8px' }}
+                                >
+                                  Full Screen &amp; Save
+                                </button>
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px', borderRadius: 10, background: 'rgba(0,0,0,0.18)', fontSize: 'var(--text-xs)', marginBottom: 4 }}>
+                                <Lock size={13} /> Decrypting encrypted video...
+                              </div>
+                            )
                           )}
-                          {!m.deleted_for_everyone_at && m.message_type === 'voice' && m.media_url && (
-                            <audio src={m.media_url} controls style={{ width: '100%', maxWidth: 260, marginBottom: 4 }} />
+
+                          {/* Premium Voice Message Player (Normal & View Once, Waveform, 1x/1.5x/2x) */}
+                          {!m.deleted_for_everyone_at && m.message_type === 'voice' && (
+                            <div style={{ marginBottom: 4 }}>
+                              <VoiceMessagePlayer
+                                src={mediaSrc}
+                                durationMs={m.media_duration_ms}
+                                waveform={Array.isArray(meta.waveform) ? (meta.waveform as number[]) : null}
+                                isMine={isMine}
+                                isE2ee={Boolean(m.is_e2ee)}
+                                isViewOnce={Boolean(m.is_view_once)}
+                                viewOnceOpenedAt={m.view_once_opened_at}
+                                loading={viewOnceOpeningId === m.id}
+                                onRequestPlayUrl={
+                                  m.is_view_once ? () => handleOpenViewOnce(m) : () => resolveDecryptedMediaUrl(m)
+                                }
+                              />
+                            </div>
                           )}
-                          {!m.deleted_for_everyone_at && m.message_type === 'document' && m.media_url && (
-                            <a href={m.media_url} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 8, textDecoration: 'underline', marginBottom: 4 }}>
-                              <FileText size={16} /> {m.media_filename ?? 'Document'}
-                            </a>
+
+                          {/* Encrypted / Standard Document Attachment */}
+                          {!m.deleted_for_everyone_at && m.message_type === 'document' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadDocument(m)}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                padding: '7px 10px',
+                                borderRadius: 10,
+                                background: 'rgba(0,0,0,0.18)',
+                                color: 'inherit',
+                                textDecoration: 'none',
+                                marginBottom: 4,
+                                fontSize: 'var(--text-xs)',
+                                fontWeight: 600,
+                                maxWidth: '100%',
+                              }}
+                            >
+                              <FileText size={16} />
+                              <span className="truncate" style={{ flex: 1, textAlign: 'left' }}>
+                                {m.media_filename ?? 'Document'}
+                              </span>
+                              <Download size={14} />
+                            </button>
                           )}
 
                           {!m.deleted_for_everyone_at && m.message_type === 'contact' && (
@@ -2415,9 +3078,19 @@ export const ChatsPage: React.FC = () => {
                             </div>
                           )}
 
-                          {m.message_type !== 'poll' && m.message_type !== 'contact' && (
-                            <div className="break-words" style={{ fontSize: 'var(--text-sm)', fontStyle: m.deleted_for_everyone_at ? 'italic' : 'normal', opacity: m.deleted_for_everyone_at ? 0.78 : 1 }}>
-                              {text}
+                          {showTextBody && (
+                            <div
+                              className="break-words"
+                              style={{
+                                fontSize: emojiOnly ? '2.1rem' : 'var(--text-sm)',
+                                lineHeight: emojiOnly ? 1.28 : 1.45,
+                                letterSpacing: emojiOnly ? '0.04em' : undefined,
+                                whiteSpace: 'pre-wrap',
+                                fontStyle: m.deleted_for_everyone_at ? 'italic' : 'normal',
+                                opacity: m.deleted_for_everyone_at ? 0.78 : 1,
+                              }}
+                            >
+                              {m.deleted_for_everyone_at ? text : (captionText ?? text)}
                             </div>
                           )}
 
@@ -2461,7 +3134,9 @@ export const ChatsPage: React.FC = () => {
                             {!m.deleted_for_everyone_at && (
                               <>
                                 <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => setReplyTo(m)} title="Reply"><Reply size={12} /></button>
-                                <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => setForwardMsg(m)} title="Forward message"><Forward size={12} /></button>
+                                {!m.is_view_once && (
+                                  <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => setForwardMsg(m)} title="Forward message"><Forward size={12} /></button>
+                                )}
                                 {QUICK_REACTIONS.slice(0, 4).map((em) => (
                                   <button key={em} type="button" className="z-btn-ghost" style={{ fontSize: 12, padding: '1px 4px' }} onClick={() => handleReact(m.id, em)} title={`React ${em}`}>{em}</button>
                                 ))}
@@ -2475,7 +3150,9 @@ export const ChatsPage: React.FC = () => {
                                 >
                                   <Smile size={12} />
                                 </button>
-                                <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => { navigator.clipboard?.writeText(text); setFeedback({ type: 'info', text: 'Copied to clipboard.' }); }} title="Copy"><Copy size={12} /></button>
+                                {!m.is_view_once && (
+                                  <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => { navigator.clipboard?.writeText(text); setFeedback({ type: 'info', text: 'Copied to clipboard.' }); }} title="Copy"><Copy size={12} /></button>
+                                )}
                                 <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handlePinMessage(m)} title={m.is_pinned ? 'Unpin' : 'Pin'}><Pin size={12} /></button>
                                 <button type="button" className="z-btn-ghost" style={{ fontSize: 11, padding: '2px 5px' }} onClick={() => handleStarMessage(m.id)} title={starredMsgIds.has(m.id) ? 'Unstar' : 'Star'}><Star size={12} /></button>
                                 {isMine && !m.is_e2ee && m.message_type === 'text' && (
@@ -2487,7 +3164,7 @@ export const ChatsPage: React.FC = () => {
                                     className="z-btn-ghost"
                                     style={{ fontSize: 11, padding: '2px 5px', color: 'var(--status-danger)' }}
                                     onClick={() => setPendingConfirm({ kind: 'delete_for_everyone', msg: m })}
-                                    title="Delete for everyone"
+                                    title="Delete for everyone (within 4 days)"
                                   >
                                     <Trash2 size={12} />
                                   </button>
@@ -2556,8 +3233,11 @@ export const ChatsPage: React.FC = () => {
                   gap: 8,
                 }}
               >
+                <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => galleryInputRef.current?.click()}>
+                  <ImageIcon size={14} /> Gallery Photos/Videos
+                </button>
                 <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => fileInputRef.current?.click()}>
-                  <Paperclip size={14} /> Media / File
+                  <Paperclip size={14} /> Document / File
                 </button>
                 <button
                   type="button"
@@ -2604,71 +3284,175 @@ export const ChatsPage: React.FC = () => {
               <div style={{ padding: '6px 10px', background: 'var(--bg-surface)', borderTop: '1px solid var(--border-subtle)' }}>
                 <EmojiPickerPopover
                   title="Insert Emoji"
-                  onSelect={(em) => handleComposerChange(`${composerText}${em}`)}
+                  onSelect={(em) => {
+                    const live = extractSendableMessageText(composerText, composerInputRef.current?.value);
+                    const nextVal = `${live}${em}`;
+                    handleComposerChange(nextVal);
+                  }}
                   onClose={() => setComposerEmojiOpen(false)}
                 />
               </div>
             )}
 
-            {/* Keyboard-aware Composer */}
-            <form
-              onSubmit={handleSendMessage}
-              style={{
-                padding: '10px 10px',
-                borderTop: '1px solid var(--border-subtle)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                background: 'var(--bg-surface)',
+            {/* Hidden File & Gallery Inputs */}
+            <input
+              ref={galleryInputRef}
+              type="file"
+              multiple
+              hidden
+              accept="image/*,video/*"
+              onChange={(e) => {
+                if (e.target.files?.length) stageFilesForGallery(e.target.files);
+                e.target.value = '';
               }}
-            >
-              <input ref={fileInputRef} type="file" hidden onChange={handleFileUpload} accept="image/*,video/*,.pdf,.doc,.docx,.txt,.zip" />
-              <button
-                type="button"
-                className="z-btn-icon"
-                onClick={() => { setAttachMenuOpen((v) => !v); setComposerEmojiOpen(false); }}
-                title="Attachments: Photo, Video, Doc, Contact, Location, Poll, Time Capsule"
-                aria-label="Open attachment menu"
-                style={{ color: attachMenuOpen ? 'var(--brand-cobalt-bright)' : undefined }}
-              >
-                <Plus size={19} />
-              </button>
-              <button
-                type="button"
-                className="z-btn-icon"
-                onClick={() => { setComposerEmojiOpen((v) => !v); setAttachMenuOpen(false); }}
-                title="Insert emoji"
-                aria-label="Open emoji picker"
-                style={{ color: composerEmojiOpen ? 'var(--brand-cobalt-bright)' : undefined }}
-              >
-                <Smile size={18} />
-              </button>
-              <button
-                type="button"
-                className="z-btn-icon"
-                onClick={toggleVoiceRecord}
-                title={recording ? 'Stop voice recording' : 'Record voice message'}
-                aria-label="Voice message"
-                style={{ color: recording ? 'var(--status-danger)' : undefined }}
-              >
-                {recording ? <Square size={17} /> : <Mic size={18} />}
-              </button>
-              <input
-                type="text"
-                className="z-input"
-                placeholder="Write a message..."
-                value={composerText}
-                onFocus={() => {
-                  if (isNearBottomRef.current) {
-                    setTimeout(() => scrollToBottom('smooth'), 160);
-                  }
-                }}
-                onChange={(e) => handleComposerChange(e.target.value)}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              hidden
+              accept="image/*,video/*,.pdf,.doc,.docx,.txt,.zip"
+              onChange={(e) => {
+                if (e.target.files?.length) stageFilesForGallery(e.target.files);
+                e.target.value = '';
+              }}
+            />
+
+            {/* Voice Recorder Bar OR Emoji-Safe Keyboard-Aware Composer */}
+            {voiceRecorderOpen ? (
+              <VoiceRecorderBar
+                sending={voiceSending}
+                onSendVoice={handleSendRecordedVoice}
+                onError={(msg) => setFeedback({ type: 'danger', text: msg })}
+                onClose={() => setVoiceRecorderOpen(false)}
               />
-              <button type="submit" className="z-btn z-btn-primary" style={{ paddingInline: 14 }} aria-label="Send message">
-                <Send size={16} />
-              </button>
-            </form>
+            ) : (
+              <form
+                onSubmit={handleSendMessage}
+                style={{
+                  padding: '8px 10px',
+                  borderTop: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  alignItems: 'flex-end',
+                  gap: 6,
+                  background: 'var(--bg-surface)',
+                }}
+              >
+                <button
+                  type="button"
+                  className="z-btn-icon"
+                  onClick={() => { setAttachMenuOpen((v) => !v); setComposerEmojiOpen(false); }}
+                  title="Attachments: Gallery Photos/Videos, View Once, Doc, Contact, Location, Poll, Schedule"
+                  aria-label="Open attachment menu"
+                  style={{ color: attachMenuOpen ? 'var(--brand-cobalt-bright)' : undefined }}
+                >
+                  <Plus size={19} />
+                </button>
+                <button
+                  type="button"
+                  className="z-btn-icon"
+                  onClick={() => { setComposerEmojiOpen((v) => !v); setAttachMenuOpen(false); }}
+                  title="Insert emoji"
+                  aria-label="Open emoji picker"
+                  style={{ color: composerEmojiOpen ? 'var(--brand-cobalt-bright)' : undefined }}
+                >
+                  <Smile size={18} />
+                </button>
+                <textarea
+                  ref={composerInputRef}
+                  rows={1}
+                  className="z-input"
+                  placeholder="Write a message or emoji..."
+                  value={composerText}
+                  enterKeyHint="send"
+                  onFocus={() => {
+                    if (isNearBottomRef.current) {
+                      setTimeout(() => scrollToBottom('smooth'), 160);
+                    }
+                  }}
+                  onChange={(e) => handleComposerChange(e.target.value)}
+                  onInput={(e) => {
+                    const val = (e.currentTarget as HTMLTextAreaElement).value;
+                    if (val !== composerText) handleComposerChange(val);
+                  }}
+                  onCompositionEnd={(e) => {
+                    const val = (e.currentTarget as HTMLTextAreaElement).value;
+                    if (val !== composerText) handleComposerChange(val);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      const candidate = extractSendableMessageText(composerText, e.currentTarget.value);
+                      if (hasSendableMessageContent(candidate)) {
+                        e.preventDefault();
+                        void handleSendMessage();
+                      }
+                    }
+                  }}
+                  style={{
+                    flex: 1,
+                    resize: 'none',
+                    minHeight: 40,
+                    maxHeight: 112,
+                    lineHeight: 1.4,
+                    paddingTop: 9,
+                    paddingBottom: 9,
+                    overflowY: 'auto',
+                  }}
+                />
+                {hasSendableMessageContent(extractSendableMessageText(composerText, composerInputRef.current?.value)) ? (
+                  <button
+                    type="submit"
+                    className="z-btn z-btn-primary"
+                    onMouseDown={(e) => e.preventDefault()}
+                    style={{ paddingInline: 14, minHeight: 40 }}
+                    aria-label="Send message"
+                  >
+                    <Send size={16} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="z-btn-icon"
+                    title="Tap or hold to record voice message"
+                    aria-label="Record voice message"
+                    onPointerDown={() => {
+                      holdStartedRef.current = false;
+                      if (holdRecordTimerRef.current) window.clearTimeout(holdRecordTimerRef.current);
+                      holdRecordTimerRef.current = window.setTimeout(() => {
+                        holdStartedRef.current = true;
+                        setAttachMenuOpen(false);
+                        setComposerEmojiOpen(false);
+                        setVoiceRecorderOpen(true);
+                      }, 220);
+                    }}
+                    onPointerUp={() => {
+                      if (holdRecordTimerRef.current) {
+                        window.clearTimeout(holdRecordTimerRef.current);
+                        holdRecordTimerRef.current = null;
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      if (holdRecordTimerRef.current) {
+                        window.clearTimeout(holdRecordTimerRef.current);
+                        holdRecordTimerRef.current = null;
+                      }
+                    }}
+                    onClick={() => {
+                      if (holdStartedRef.current) {
+                        holdStartedRef.current = false;
+                        return;
+                      }
+                      setAttachMenuOpen(false);
+                      setComposerEmojiOpen(false);
+                      setVoiceRecorderOpen(true);
+                    }}
+                    style={{ minHeight: 40, minWidth: 40 }}
+                  >
+                    <Mic size={19} />
+                  </button>
+                )}
+              </form>
+            )}
           </>
         )}
       </section>
@@ -3208,6 +3992,39 @@ export const ChatsPage: React.FC = () => {
           onSubmitted={(text) => setFeedback({ type: 'success', text })}
         />
       )}
+
+      {/* Gallery Media Preview, Captions, View Once & Upload Progress Modal */}
+      <MediaGalleryComposerModal
+        open={mediaGalleryOpen}
+        items={stagedMedia}
+        isE2eeConversation={Boolean(activeConv?.is_e2ee_enabled)}
+        sending={mediaSending}
+        onAddMoreFiles={(files) => stageFilesForGallery(files)}
+        onUpdateItem={(id, patch) => {
+          setStagedMedia((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+        }}
+        onRemoveItem={(id) => {
+          setStagedMedia((prev) => {
+            const target = prev.find((it) => it.id === id);
+            if (target?.previewUrl) {
+              try { URL.revokeObjectURL(target.previewUrl); } catch { /* ignore */ }
+            }
+            const next = prev.filter((it) => it.id !== id);
+            if (next.length === 0) setMediaGalleryOpen(false);
+            return next;
+          });
+        }}
+        onSendAll={() => void handleSendStagedMedia()}
+        onRetryFailed={(id) => void handleRetryStagedItem(id)}
+        onCancelUpload={handleCancelMediaUpload}
+        onClose={closeMediaGallery}
+      />
+
+      {/* Full-Screen Media Lightbox & View Once Ephemeral Viewer */}
+      <MediaLightboxModal
+        media={lightboxMedia}
+        onClose={() => setLightboxMedia(null)}
+      />
     </div>
   );
 };

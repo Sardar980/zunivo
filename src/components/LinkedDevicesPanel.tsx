@@ -54,7 +54,7 @@ function formatCountdown(expiresAtIso: string, nowMs: number): string {
 export const LinkedDevicesPanel: React.FC<{
   onStatusMessage?: (msg: string) => void;
 }> = ({ onStatusMessage }) => {
-  const { user, deviceId, deviceLinkStatus, e2eeKeys, reloadE2eeIdentity, signOutCurrent, signOutAllDevices } = useAuth();
+  const { user, deviceId, deviceLinkStatus, e2eeKeys, reloadE2eeIdentity, syncKeysToOwnActiveDevices, signOutCurrent, signOutAllDevices } = useAuth();
   const [devices, setDevices] = useState<UserDeviceRecord[]>([]);
   const [pendingSessions, setPendingSessions] = useState<DeviceLinkSession[]>([]);
   const [myActiveRequest, setMyActiveRequest] = useState<DeviceLinkSession | null>(null);
@@ -463,9 +463,36 @@ export const LinkedDevicesPanel: React.FC<{
               Every authorized device holds its own non-extractable ECDH P-256 keyring preserved across logout/login in secure on-device storage{isNativeAndroid() ? ' (Android Keystore + IndexedDB)' : ''}. Private keys and recovery passphrases never leave your device in plaintext.
             </p>
           </div>
-          <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => void loadDevicesAndRequests()}>
-            <RefreshCw size={13} /> Refresh
-          </button>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {activeDevices.length > 1 && deviceLinkStatus === 'active' && (
+              <button
+                type="button"
+                className="z-btn z-btn-primary z-btn-sm"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  const count = await syncKeysToOwnActiveDevices();
+                  setBusy(false);
+                  if (count > 0) {
+                    emitFeedback(
+                      'success',
+                      `Synced encrypted historical chat keys via ECDH to ${count} other active device${count === 1 ? '' : 's'}! Open Chats on that device to read synced history.`,
+                    );
+                  } else {
+                    emitFeedback(
+                      'info',
+                      'No additional historical keys cached on this device yet. Open your older chats here first, then tap Sync Keys to Devices.',
+                    );
+                  }
+                }}
+              >
+                <KeyRound size={13} /> Sync Keys to Devices
+              </button>
+            )}
+            <button type="button" className="z-btn z-btn-secondary z-btn-sm" onClick={() => void loadDevicesAndRequests()}>
+              <RefreshCw size={13} /> Refresh
+            </button>
+          </div>
         </div>
 
         {deviceLinkStatus === 'pending_approval' && (

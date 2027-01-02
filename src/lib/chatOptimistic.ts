@@ -119,10 +119,19 @@ export function upsertRealtimeMessage(prev: Message[], incoming: Message): Messa
  * Format compact WhatsApp-style inbox preview text for any message type.
  */
 export function formatMessagePreview(
-  msg: Pick<Message, 'message_type' | 'body' | 'is_e2ee' | 'deleted_for_everyone_at' | 'media_filename'>,
+  msg: Pick<
+    Message,
+    'message_type' | 'body' | 'is_e2ee' | 'deleted_for_everyone_at' | 'media_filename' | 'is_view_once' | 'view_once_opened_at'
+  >,
   decryptedText?: string,
 ): string {
   if (msg.deleted_for_everyone_at) return 'This message was deleted';
+  if (msg.is_view_once) {
+    if (msg.view_once_opened_at) return 'Opened';
+    if (msg.message_type === 'video') return '① View Once Video';
+    if (msg.message_type === 'voice') return '① View Once Voice';
+    return '① View Once Photo';
+  }
   switch (msg.message_type) {
     case 'image':
       return '📷 Photo';

@@ -128,7 +128,7 @@ export const BrandFooter: React.FC<{ compact?: boolean }> = ({ compact = false }
     <div className="z-creator-3d-inner">
       <div className="z-creator-3d-brand-row">
         <CreatorSignatureEmblem />
-        <span className="z-creator-3d-version">ZUNIVO v4.0.1 • One World. Every Connection.</span>
+        <span className="z-creator-3d-version">ZUNIVO v4.1.0 • One World. Every Connection.</span>
       </div>
 
       <div className="z-creator-3d-title" data-text="DESIGNED & DEVELOPED BY SARDAR MOBEEN">
