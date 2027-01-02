@@ -71,6 +71,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
       accent_theme: profile.accent_theme,
       bubble_style: profile.bubble_style ?? null,
       chat_bg_dim: profile.chat_bg_dim !== undefined ? Number(profile.chat_bg_dim) : null,
+      font_scale: profile.font_scale ?? null,
     });
   }, [
     profile?.id,
@@ -81,6 +82,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
     profile?.accent_theme,
     profile?.bubble_style,
     profile?.chat_bg_dim,
+    profile?.font_scale,
     hydrateFromProfile,
   ]);
 
@@ -133,11 +135,13 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
     { to: '/stories', label: 'Status & Stories', icon: <CircleDot size={20} />, group: 'social' },
     { to: '/clips', label: 'Clips', icon: <Clapperboard size={20} />, group: 'social' },
     { to: '/explore', label: 'Explore', icon: <Compass size={20} />, group: 'social' },
+    { to: '/innovation', label: 'Innovation Studio', icon: <Sparkles size={20} />, group: 'tools' },
     { to: '/ecosystem', label: 'ZUNIVO Hub & Vault', icon: <Vault size={20} />, group: 'tools' },
     { to: '/ai', label: 'ZUNIVO AI', icon: <Sparkles size={20} />, group: 'tools' },
     { to: '/share-studio', label: 'Share Studio', icon: <Share2 size={20} />, group: 'tools' },
     { to: '/creator', label: 'Creator Hub', icon: <LayoutGrid size={20} />, group: 'tools' },
     { to: '/devices', label: 'Linked Devices', icon: <Laptop size={20} />, group: 'account' },
+    { to: '/privacy-room', label: 'Privacy Control Room', icon: <Shield size={20} />, group: 'account' },
     { to: '/profile', label: 'Profile', icon: <User size={20} />, group: 'account' },
     { to: '/settings', label: 'Settings', icon: <Settings size={20} />, group: 'account' },
     { to: '/blocked', label: 'Blocked & Privacy', icon: <Ban size={20} />, group: 'account' },
@@ -147,8 +151,8 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
   const drawerSections: Array<{ id: NavGroup; title: string }> = [
     { id: 'rooms', title: 'Rooms, Channels & Live' },
     { id: 'social', title: 'Social, Stories & Communities' },
-    { id: 'tools', title: 'Next-Gen Hub, AI & Tools' },
-    { id: 'account', title: 'Account, Linked Devices & Security' },
+    { id: 'tools', title: 'Innovation Studio, AI & Vault' },
+    { id: 'account', title: 'Account, Linked Devices & Privacy' },
   ];
 
   const mobileTabs = [
@@ -215,7 +219,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
             color: 'var(--text-muted)',
           }}
         >
-          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v3.1.0</span>
+          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v4.0.0</span>
           <span>Sardar Mobeen • Mobeen Digital Solutions</span>
         </div>
       </aside>
@@ -400,7 +404,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
               );
             })}
             <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-              ZUNIVO v3.1.0 • DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS
+              ZUNIVO v4.0.0 • DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS
             </div>
           </div>
         </div>

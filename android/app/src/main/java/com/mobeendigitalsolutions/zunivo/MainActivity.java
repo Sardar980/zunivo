@@ -33,6 +33,10 @@ public class MainActivity extends BridgeActivity {
     public void onPause() {
         super.onPause();
         ZunivoNativePlugin.isAppInForeground = false;
+        // Keep WebRTC screen-share frame pipeline alive when user switches to another app while sharing screen
+        if (ZunivoScreenCaptureService.isRunning && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().resumeTimers();
+        }
     }
 
     @Override

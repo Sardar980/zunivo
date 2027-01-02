@@ -33,6 +33,15 @@ export interface FriendsHubData {
 
 export type AccentTheme = 'cobalt' | 'violet' | 'emerald' | 'amber' | 'rose' | 'titanium';
 export type BubbleStyle = 'modern' | 'classic' | 'minimal' | 'glass';
+export type FontScale = 'sm' | 'md' | 'lg';
+
+export interface DigitalCardConfig {
+  showBio?: boolean;
+  showUid?: boolean;
+  showVerified?: boolean;
+  accent?: AccentTheme;
+  tagline?: string;
+}
 
 export interface BlockedDirectoryEntry {
   block_id: string;
@@ -66,13 +75,17 @@ export interface Profile {
   read_receipts_enabled: boolean;
   message_privacy: 'everyone' | 'followers' | 'contacts';
   call_privacy: 'everyone' | 'contacts' | 'nobody';
-  theme_preference: 'dark' | 'light' | 'system';
+  theme_preference: 'dark' | 'light' | 'amoled' | 'system';
   dashboard_wallpaper?: string;
   chat_wallpaper?: string;
   chat_wallpaper_opacity?: number;
   accent_theme?: AccentTheme;
   bubble_style?: BubbleStyle;
   chat_bg_dim?: number;
+  font_scale?: FontScale;
+  preferred_language?: string;
+  ai_memory_opt_in?: boolean;
+  digital_card_config?: DigitalCardConfig;
   subscription_tier: SubscriptionTier;
   is_online: boolean;
   last_seen_at: string;
@@ -471,4 +484,109 @@ export interface NotificationPreferences {
   message_tone?: string;
   group_tone?: string;
   custom_sound_name?: string | null;
+}
+
+export interface AiMemoryEntry {
+  id: string;
+  user_id: string;
+  category: 'preference' | 'project' | 'contact_note' | 'goal' | 'other';
+  title: string;
+  content: string;
+  source: 'manual' | 'assistant_confirmed';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CollabCanvasStroke {
+  id: string;
+  board_id: string;
+  author_id: string;
+  kind: 'stroke' | 'rect' | 'circle' | 'sticky' | 'comment';
+  color: string;
+  stroke_width: number;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface MeetingNoteRecord {
+  id: string;
+  call_id: string | null;
+  owner_id: string;
+  title: string;
+  participant_consent_confirmed: boolean;
+  transcript: string;
+  summary: string;
+  action_items: Array<{ text: string; owner?: string; done?: boolean }>;
+  decisions: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EventRsvp {
+  id: string;
+  event_id: string;
+  user_id: string;
+  status: 'going' | 'interested' | 'not_going';
+  created_at: string;
+}
+
+export interface EventQaItem {
+  id: string;
+  event_id: string;
+  author_id: string;
+  question: string;
+  answer: string | null;
+  upvotes: number;
+  created_at: string;
+}
+
+export interface LifeTimelineEntry {
+  id: string;
+  user_id: string;
+  title: string;
+  body: string;
+  milestone_date: string;
+  category: 'milestone' | 'memory' | 'photo' | 'note' | 'achievement';
+  media_url: string | null;
+  mood: string | null;
+  is_pinned: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeviceShareDrop {
+  id: string;
+  user_id: string;
+  source_device_id: string | null;
+  target_device_id: string | null;
+  item_type: 'text' | 'link' | 'note' | 'file';
+  title: string;
+  content: string | null;
+  file_url: string | null;
+  mime_type: string | null;
+  size_bytes: number | null;
+  is_consumed: boolean;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface SecurityAuditEvent {
+  id: string;
+  user_id: string;
+  event_type: string;
+  summary: string;
+  device_label: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface PersonalReminder {
+  id: string;
+  user_id: string;
+  title: string;
+  notes: string | null;
+  due_at: string | null;
+  status: 'pending' | 'done' | 'dismissed';
+  priority: 'low' | 'normal' | 'high';
+  created_at: string;
 }

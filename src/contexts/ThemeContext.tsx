@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { ACCENT_THEMES } from '../lib/wallpapers';
-import type { AccentTheme, BubbleStyle } from '../types/database';
+import type { AccentTheme, BubbleStyle, FontScale } from '../types/database';
 
-export type ThemeMode = 'dark' | 'light' | 'system';
+export type ThemeMode = 'dark' | 'light' | 'amoled' | 'system';
 
 export interface AppearancePreferences {
   dashboardWallpaper: string;
@@ -11,15 +11,18 @@ export interface AppearancePreferences {
   accentTheme: AccentTheme;
   bubbleStyle: BubbleStyle;
   chatBgDim: number;
+  fontScale: FontScale;
 }
 
 interface ThemeContextValue {
   mode: ThemeMode;
   resolved: 'dark' | 'light';
+  effectiveTheme: 'dark' | 'light' | 'amoled';
   setMode: (mode: ThemeMode) => void;
   toggle: () => void;
   appearance: AppearancePreferences;
   updateAppearance: (patch: Partial<AppearancePreferences>) => void;
+  resetAppearanceDefaults: () => void;
   hydrateFromProfile: (prefs: {
     theme_preference?: ThemeMode | null;
     dashboard_wallpaper?: string | null;
@@ -28,10 +31,12 @@ interface ThemeContextValue {
     accent_theme?: AccentTheme | null;
     bubble_style?: BubbleStyle | null;
     chat_bg_dim?: number | null;
+    font_scale?: FontScale | null;
   }) => void;
 }
 
 const VALID_BUBBLE_STYLES: BubbleStyle[] = ['modern', 'classic', 'minimal', 'glass'];
+const VALID_FONT_SCALES: FontScale[] = ['sm', 'md', 'lg'];
 
 const DEFAULT_APPEARANCE: AppearancePreferences = {
   dashboardWallpaper: 'default',
@@ -40,6 +45,7 @@ const DEFAULT_APPEARANCE: AppearancePreferences = {
   accentTheme: 'cobalt',
   bubbleStyle: 'modern',
   chatBgDim: 0.25,
+  fontScale: 'md',
 };
 
 const STORAGE_APPEARANCE_KEY = 'zunivo.appearance.v1';
@@ -47,14 +53,17 @@ const STORAGE_APPEARANCE_KEY = 'zunivo.appearance.v1';
 const ThemeContext = createContext<ThemeContextValue>({
   mode: 'dark',
   resolved: 'dark',
+  effectiveTheme: 'dark',
   setMode: () => {},
   toggle: () => {},
   appearance: DEFAULT_APPEARANCE,
   updateAppearance: () => {},
+  resetAppearanceDefaults: () => {},
   hydrateFromProfile: () => {},
 });
 
-function resolveTheme(mode: ThemeMode): 'dark' | 'light' {
+function resolveEffectiveTheme(mode: ThemeMode): 'dark' | 'light' | 'amoled' {
+  if (mode === 'amoled') return 'amoled';
   if (mode === 'system') {
     if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) {
       return 'light';
@@ -86,6 +95,9 @@ function readStoredAppearance(): AppearancePreferences {
         typeof parsed.chatBgDim === 'number' && Number.isFinite(parsed.chatBgDim)
           ? Math.min(0.85, Math.max(0, parsed.chatBgDim))
           : 0.25,
+      fontScale: VALID_FONT_SCALES.includes(parsed.fontScale as FontScale)
+        ? (parsed.fontScale as FontScale)
+        : 'md',
     };
   } catch {
     return DEFAULT_APPEARANCE;
@@ -95,15 +107,16 @@ function readStoredAppearance(): AppearancePreferences {
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [mode, setModeState] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('zunivo.theme') as ThemeMode | null;
-    return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'dark';
+    return saved === 'light' || saved === 'dark' || saved === 'amoled' || saved === 'system' ? saved : 'dark';
   });
 
-  const [resolved, setResolved] = useState<'dark' | 'light'>(() => resolveTheme(mode));
+  const [effectiveTheme, setEffectiveTheme] = useState<'dark' | 'light' | 'amoled'>(() => resolveEffectiveTheme(mode));
+  const resolved: 'dark' | 'light' = effectiveTheme === 'light' ? 'light' : 'dark';
   const [appearance, setAppearance] = useState<AppearancePreferences>(() => readStoredAppearance());
 
   useEffect(() => {
-    const next = resolveTheme(mode);
-    setResolved(next);
+    const next = resolveEffectiveTheme(mode);
+    setEffectiveTheme(next);
     document.documentElement.setAttribute('data-theme', next);
     localStorage.setItem('zunivo.theme', mode);
   }, [mode]);
@@ -116,6 +129,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.style.setProperty('--brand-cobalt-deep', accent.deep);
     root.style.setProperty('--bubble-own', resolved === 'dark' ? accent.bubbleDark : accent.bubbleLight);
     root.setAttribute('data-bubble-style', appearance.bubbleStyle);
+    root.setAttribute('data-font-scale', appearance.fontScale);
     root.style.setProperty('--chat-bg-dim', String(appearance.chatBgDim));
     try {
       localStorage.setItem(STORAGE_APPEARANCE_KEY, JSON.stringify(appearance));
@@ -129,7 +143,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const mq = window.matchMedia('(prefers-color-scheme: light)');
     const onChange = () => {
       const next = mq.matches ? 'light' : 'dark';
-      setResolved(next);
+      setEffectiveTheme(next);
       document.documentElement.setAttribute('data-theme', next);
     };
     mq.addEventListener('change', onChange);
@@ -137,7 +151,16 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [mode]);
 
   const setMode = useCallback((next: ThemeMode) => setModeState(next), []);
-  const toggle = useCallback(() => setModeState((prev) => (resolveTheme(prev) === 'dark' ? 'light' : 'dark')), []);
+  const toggle = useCallback(
+    () =>
+      setModeState((prev) => {
+        const eff = resolveEffectiveTheme(prev);
+        if (eff === 'dark') return 'amoled';
+        if (eff === 'amoled') return 'light';
+        return 'dark';
+      }),
+    [],
+  );
 
   const updateAppearance = useCallback((patch: Partial<AppearancePreferences>) => {
     setAppearance((prev) => ({
@@ -151,7 +174,16 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         patch.chatBgDim !== undefined
           ? Math.min(0.85, Math.max(0, patch.chatBgDim))
           : prev.chatBgDim,
+      fontScale:
+        patch.fontScale && VALID_FONT_SCALES.includes(patch.fontScale)
+          ? patch.fontScale
+          : prev.fontScale,
     }));
+  }, []);
+
+  const resetAppearanceDefaults = useCallback(() => {
+    setModeState('dark');
+    setAppearance(DEFAULT_APPEARANCE);
   }, []);
 
   const hydrateFromProfile = useCallback(
@@ -163,8 +195,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       accent_theme?: AccentTheme | null;
       bubble_style?: BubbleStyle | null;
       chat_bg_dim?: number | null;
+      font_scale?: FontScale | null;
     }) => {
-      if (prefs.theme_preference === 'dark' || prefs.theme_preference === 'light' || prefs.theme_preference === 'system') {
+      if (
+        prefs.theme_preference === 'dark' ||
+        prefs.theme_preference === 'light' ||
+        prefs.theme_preference === 'amoled' ||
+        prefs.theme_preference === 'system'
+      ) {
         setModeState(prefs.theme_preference);
       }
       setAppearance((prev) => ({
@@ -186,13 +224,29 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           typeof prefs.chat_bg_dim === 'number' && Number.isFinite(prefs.chat_bg_dim)
             ? Math.min(0.85, Math.max(0, Number(prefs.chat_bg_dim)))
             : prev.chatBgDim,
+        fontScale:
+          prefs.font_scale && VALID_FONT_SCALES.includes(prefs.font_scale)
+            ? prefs.font_scale
+            : prev.fontScale,
       }));
     },
     [],
   );
 
   return (
-    <ThemeContext.Provider value={{ mode, resolved, setMode, toggle, appearance, updateAppearance, hydrateFromProfile }}>
+    <ThemeContext.Provider
+      value={{
+        mode,
+        resolved,
+        effectiveTheme,
+        setMode,
+        toggle,
+        appearance,
+        updateAppearance,
+        resetAppearanceDefaults,
+        hydrateFromProfile,
+      }}
+    >
       {children}
     </ThemeContext.Provider>
   );

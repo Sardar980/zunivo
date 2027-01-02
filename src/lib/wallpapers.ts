@@ -255,6 +255,23 @@ export function isCustomWallpaperValue(val?: string | null): boolean {
   return Boolean(val && (val.startsWith('https://') || val.startsWith('http://') || val.startsWith('data:image/')));
 }
 
+export function isCustomGradientValue(val?: string | null): boolean {
+  return Boolean(val && /^gradient:\d{1,3}:#[0-9a-fA-F]{6}:#[0-9a-fA-F]{6}$/.test(val));
+}
+
+export function encodeCustomGradientWallpaper(angleDeg: number, colorStart: string, colorEnd: string): string {
+  const safeAngle = Math.max(0, Math.min(360, Math.round(angleDeg)));
+  const c1 = /^#[0-9a-fA-F]{6}$/.test(colorStart) ? colorStart : '#0f172a';
+  const c2 = /^#[0-9a-fA-F]{6}$/.test(colorEnd) ? colorEnd : '#1e3a8a';
+  return `gradient:${safeAngle}:${c1}:${c2}`;
+}
+
+export function parseCustomGradientWallpaper(val?: string | null): { angle: number; start: string; end: string } | null {
+  if (!val || !isCustomGradientValue(val)) return null;
+  const parts = val.split(':');
+  return { angle: Number(parts[1]) || 135, start: parts[2], end: parts[3] };
+}
+
 export function resolveWallpaperPreset(val?: string | null): WallpaperPreset | null {
   if (!val || val === 'default') return BUILTIN_WALLPAPERS[0];
   return BUILTIN_WALLPAPERS.find((w) => w.id === val) ?? null;
@@ -267,6 +284,15 @@ export function getWallpaperSurfaceStyle(
 ): React.CSSProperties {
   if (!wallpaperIdOrUrl || wallpaperIdOrUrl === 'default') {
     return {};
+  }
+
+  const customGrad = parseCustomGradientWallpaper(wallpaperIdOrUrl);
+  if (customGrad) {
+    return {
+      backgroundImage: `linear-gradient(${customGrad.angle}deg, ${customGrad.start} 0%, ${customGrad.end} 100%)`,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+    };
   }
 
   const clampedOpacity = Math.min(0.9, Math.max(0.1, Number.isFinite(opacity) ? opacity : 0.35));

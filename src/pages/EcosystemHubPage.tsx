@@ -82,7 +82,7 @@ export const EcosystemHubPage: React.FC<{ initialTab?: HubTab }> = ({ initialTab
   const [leaderboard, setLeaderboard] = useState<Array<{ id: string; score: number; game_key: string; created_at: string }>>([]);
 
   // Events state
-  const [events, setEvents] = useState<Array<{ id: string; title: string; description: string; starts_at: string; location: string | null }>>([]);
+  const [events, setEvents] = useState<Array<{ id: string; title: string; description: string | null; starts_at: string; location_or_link: string | null }>>([]);
 
   // Mini Apps state
   const [calcExpr, setCalcExpr] = useState('');
@@ -104,14 +104,14 @@ export const EcosystemHubPage: React.FC<{ initialTab?: HubTab }> = ({ initialTab
       supabase.from('collab_boards').select('*').order('updated_at', { ascending: false }).limit(25),
       supabase.from('zunivo_spaces').select('*').order('created_at', { ascending: false }).limit(25),
       supabase.from('game_scores').select('id,score,game_key,created_at').order('score', { ascending: false }).limit(10),
-      supabase.from('community_events').select('id,title,description,starts_at,location').order('starts_at', { ascending: true }).limit(15),
+      supabase.from('community_events').select('id,title,description,starts_at,location_or_link').order('starts_at', { ascending: true }).limit(15),
     ]);
     setVaultItems((vRes.data ?? []) as unknown as VaultItem[]);
     setScheduled((sRes.data ?? []) as unknown as ScheduledMessage[]);
     setBoards((bRes.data ?? []) as unknown as CollabBoard[]);
     setSpaces((spRes.data ?? []) as unknown as ZunivoSpace[]);
     setLeaderboard((lbRes.data ?? []) as unknown as Array<{ id: string; score: number; game_key: string; created_at: string }>);
-    setEvents((evRes.data ?? []) as unknown as Array<{ id: string; title: string; description: string; starts_at: string; location: string | null }>);
+    setEvents((evRes.data ?? []) as unknown as Array<{ id: string; title: string; description: string | null; starts_at: string; location_or_link: string | null }>);
     setLoading(false);
   }, [user?.id]);
 
@@ -739,7 +739,7 @@ export const EcosystemHubPage: React.FC<{ initialTab?: HubTab }> = ({ initialTab
                     <div key={ev.id} className="z-card-elevated">
                       <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>{ev.title}</div>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                        {new Date(ev.starts_at).toLocaleString()} {ev.location ? `• ${ev.location}` : ''}
+                        {new Date(ev.starts_at).toLocaleString()} {ev.location_or_link ? `• ${ev.location_or_link}` : ''}
                       </div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: 4 }}>{ev.description}</div>
                     </div>

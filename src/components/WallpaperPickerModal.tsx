@@ -17,12 +17,15 @@ import { supabase } from '../lib/supabase';
 import {
   ACCENT_THEMES,
   BUILTIN_WALLPAPERS,
+  encodeCustomGradientWallpaper,
   getWallpaperSurfaceStyle,
+  isCustomGradientValue,
   optimizeWallpaperFile,
+  parseCustomGradientWallpaper,
   resolveWallpaperPreset,
   type WallpaperCategory,
 } from '../lib/wallpapers';
-import type { AccentTheme, BubbleStyle } from '../types/database';
+import type { AccentTheme, BubbleStyle, FontScale } from '../types/database';
 
 export type WallpaperTargetScope = 'dashboard' | 'all_chats' | 'single_chat';
 
@@ -54,6 +57,12 @@ const BUBBLE_STYLES: Array<{ id: BubbleStyle; label: string; radius: string }> =
   { id: 'glass', label: 'Glass', radius: '18px 18px 6px 18px' },
 ];
 
+const FONT_SCALES: Array<{ id: FontScale; label: string }> = [
+  { id: 'sm', label: 'Compact' },
+  { id: 'md', label: 'Standard' },
+  { id: 'lg', label: 'Large' },
+];
+
 export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
   open,
   initialScope,
@@ -77,6 +86,10 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
   const [bgDim, setBgDim] = useState<number>(appearance.chatBgDim);
   const [bubbleStyle, setBubbleStyle] = useState<BubbleStyle>(appearance.bubbleStyle);
   const [accent, setAccent] = useState<AccentTheme>(appearance.accentTheme);
+  const [fontScale, setFontScale] = useState<FontScale>(appearance.fontScale);
+  const [gradStart, setGradStart] = useState('#0f172a');
+  const [gradEnd, setGradEnd] = useState('#1d4ed8');
+  const [gradAngle, setGradAngle] = useState(135);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -90,17 +103,24 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
     setScope(effectiveScope);
     setCategory('all');
     setErrorMsg(null);
-    if (effectiveScope === 'single_chat') {
-      setSelectedValue(currentConversationWallpaper || appearance.chatWallpaper);
-    } else if (effectiveScope === 'dashboard') {
-      setSelectedValue(appearance.dashboardWallpaper);
-    } else {
-      setSelectedValue(appearance.chatWallpaper);
+    const nextVal =
+      effectiveScope === 'single_chat'
+        ? currentConversationWallpaper || appearance.chatWallpaper
+        : effectiveScope === 'dashboard'
+          ? appearance.dashboardWallpaper
+          : appearance.chatWallpaper;
+    setSelectedValue(nextVal);
+    const parsedGrad = parseCustomGradientWallpaper(nextVal);
+    if (parsedGrad) {
+      setGradAngle(parsedGrad.angle);
+      setGradStart(parsedGrad.start);
+      setGradEnd(parsedGrad.end);
     }
     setOpacity(appearance.chatWallpaperOpacity);
     setBgDim(appearance.chatBgDim);
     setBubbleStyle(appearance.bubbleStyle);
     setAccent(appearance.accentTheme);
+    setFontScale(appearance.fontScale);
   }, [
     open,
     initialScope,
@@ -112,6 +132,7 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
     appearance.chatBgDim,
     appearance.bubbleStyle,
     appearance.accentTheme,
+    appearance.fontScale,
   ]);
 
   useEffect(() => {
@@ -140,10 +161,17 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
 
   const previewStyle = getWallpaperSurfaceStyle(selectedValue, resolved, opacity);
   const selectedPreset = resolveWallpaperPreset(selectedValue);
-  const selectedTitle = selectedPreset ? selectedPreset.name : 'Custom Uploaded Wallpaper';
+  const isCustomGrad = isCustomGradientValue(selectedValue);
+  const selectedTitle = selectedPreset
+    ? selectedPreset.name
+    : isCustomGrad
+      ? 'Custom Gradient Studio'
+      : 'Custom Uploaded Wallpaper';
   const selectedDesc = selectedPreset
     ? selectedPreset.description
-    : 'Your personal uploaded image stored securely in ZUNIVO Cloud Storage.';
+    : isCustomGrad
+      ? `Your bespoke ${gradAngle}° color gradient (${gradStart} → ${gradEnd}).`
+      : 'Your personal uploaded image stored securely in ZUNIVO Cloud Storage.';
   const activeAccentObj = ACCENT_THEMES.find((a) => a.id === accent) ?? ACCENT_THEMES[0];
 
   const handleUploadCustom = async (file: File | null) => {
@@ -200,7 +228,7 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
           setSaving(false);
           return;
         }
-        updateAppearance({ chatWallpaperOpacity: opacity, chatBgDim: bgDim, bubbleStyle, accentTheme: accent });
+        updateAppearance({ chatWallpaperOpacity: opacity, chatBgDim: bgDim, bubbleStyle, accentTheme: accent, fontScale });
         if (user?.id) {
           await supabase
             .from('profiles')
@@ -210,6 +238,7 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
               bubble_style: bubbleStyle,
               accent_theme: accent,
               theme_preference: mode,
+              font_scale: fontScale,
             })
             .eq('id', user.id);
         }
@@ -227,6 +256,7 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
         bubble_style: bubbleStyle,
         accent_theme: accent,
         theme_preference: mode,
+        font_scale: fontScale,
       };
       if (scope === 'dashboard') {
         patch.dashboard_wallpaper = selectedValue;
@@ -236,6 +266,7 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
           chatBgDim: bgDim,
           bubbleStyle,
           accentTheme: accent,
+          fontScale,
         });
       } else {
         patch.chat_wallpaper = selectedValue;
@@ -245,6 +276,7 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
           chatBgDim: bgDim,
           bubbleStyle,
           accentTheme: accent,
+          fontScale,
         });
       }
 
@@ -536,7 +568,7 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
               </div>
             </div>
 
-            {/* Chat Bubble Style Selector */}
+            {/* Chat Bubble Style & Font Scale Selectors */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)' }}>
                 Chat Bubble Style
@@ -554,9 +586,27 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
                 ))}
               </div>
             </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Text Size
+              </span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {FONT_SCALES.map((fs) => (
+                  <button
+                    key={fs.id}
+                    type="button"
+                    className={`z-btn z-btn-sm ${fontScale === fs.id ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                    onClick={() => setFontScale(fs.id)}
+                  >
+                    {fs.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
-          {/* 3. Clearly Separated Themes & Accent Color Section */}
+          {/* 3. Clearly Separated Themes (Light / Dark / AMOLED / System) & Accent Color Section */}
           <div className="z-grid-2" style={{ gap: 12 }}>
             <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -567,25 +617,33 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
                   type="button"
                   className={`z-btn z-btn-sm ${mode === 'light' ? 'z-btn-primary' : 'z-btn-secondary'}`}
                   onClick={() => setMode('light')}
-                  style={{ flex: '1 1 105px' }}
+                  style={{ flex: '1 1 92px' }}
                 >
-                  <Sun size={13} /> Light Theme
+                  <Sun size={13} /> Light
                 </button>
                 <button
                   type="button"
                   className={`z-btn z-btn-sm ${mode === 'dark' ? 'z-btn-primary' : 'z-btn-secondary'}`}
                   onClick={() => setMode('dark')}
-                  style={{ flex: '1 1 105px' }}
+                  style={{ flex: '1 1 92px' }}
                 >
-                  <Moon size={13} /> Dark Theme
+                  <Moon size={13} /> Dark
+                </button>
+                <button
+                  type="button"
+                  className={`z-btn z-btn-sm ${mode === 'amoled' ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                  onClick={() => setMode('amoled')}
+                  style={{ flex: '1 1 98px' }}
+                >
+                  <Sparkles size={13} /> AMOLED
                 </button>
                 <button
                   type="button"
                   className={`z-btn z-btn-sm ${mode === 'system' ? 'z-btn-primary' : 'z-btn-secondary'}`}
                   onClick={() => setMode('system')}
-                  style={{ flex: '1 1 125px' }}
+                  style={{ flex: '1 1 98px' }}
                 >
-                  <Monitor size={13} /> System Default
+                  <Monitor size={13} /> System
                 </button>
               </div>
             </div>
@@ -631,6 +689,64 @@ export const WallpaperPickerModal: React.FC<WallpaperPickerModalProps> = ({
                   );
                 })}
               </div>
+            </div>
+          </div>
+
+          {/* 3B. Custom Gradient & Color Wallpaper Creator */}
+          <div className="z-card-elevated" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Custom Gradient Wallpaper Creator
+              </div>
+              <button
+                type="button"
+                className={`z-btn z-btn-sm ${isCustomGrad ? 'z-btn-primary' : 'z-btn-secondary'}`}
+                onClick={() => setSelectedValue(encodeCustomGradientWallpaper(gradAngle, gradStart, gradEnd))}
+              >
+                <Palette size={13} /> Use Custom Gradient
+              </button>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-xs)' }}>
+                Start
+                <input
+                  type="color"
+                  value={gradStart}
+                  onChange={(e) => {
+                    setGradStart(e.target.value);
+                    setSelectedValue(encodeCustomGradientWallpaper(gradAngle, e.target.value, gradEnd));
+                  }}
+                  style={{ width: 32, height: 28, borderRadius: 6, border: '1px solid var(--border-strong)', background: 'transparent' }}
+                />
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-xs)' }}>
+                End
+                <input
+                  type="color"
+                  value={gradEnd}
+                  onChange={(e) => {
+                    setGradEnd(e.target.value);
+                    setSelectedValue(encodeCustomGradientWallpaper(gradAngle, gradStart, e.target.value));
+                  }}
+                  style={{ width: 32, height: 28, borderRadius: 6, border: '1px solid var(--border-strong)', background: 'transparent' }}
+                />
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-xs)', flex: '1 1 150px' }}>
+                Angle ({gradAngle}°)
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  step={15}
+                  value={gradAngle}
+                  onChange={(e) => {
+                    const nextAng = Number(e.target.value);
+                    setGradAngle(nextAng);
+                    setSelectedValue(encodeCustomGradientWallpaper(nextAng, gradStart, gradEnd));
+                  }}
+                  style={{ flex: 1, accentColor: activeAccentObj.primary }}
+                />
+              </label>
             </div>
           </div>
 

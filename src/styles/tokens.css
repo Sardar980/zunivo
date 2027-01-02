@@ -111,3 +111,44 @@
   --bubble-peer: #eef2f7;
   --bubble-peer-text: #0f172a;
 }
+
+/* True AMOLED OLED Black Theme (Zero-Backlight Deep Obsidian + Specular Glass) */
+[data-theme='amoled'] {
+  --bg-canvas: #000000;
+  --bg-surface: #070a11;
+  --bg-elevated: #0e131f;
+  --bg-hover: #151d2e;
+  --bg-glass: rgba(4, 6, 11, 0.88);
+  --bg-input: #0a0e17;
+
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --text-inverse: #000000;
+
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --border-focus: rgba(96, 165, 250, 0.72);
+
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.65);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.8);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.92);
+
+  --bubble-own: #1d4ed8;
+  --bubble-own-text: #ffffff;
+  --bubble-peer: #101624;
+  --bubble-peer-text: #f8fafc;
+}
+
+/* User-Configurable Font Scale Accessibility Modes */
+[data-font-scale='sm'] {
+  font-size: 14.5px;
+}
+
+[data-font-scale='md'] {
+  font-size: 16px;
+}
+
+[data-font-scale='lg'] {
+  font-size: 17.5px;
+}

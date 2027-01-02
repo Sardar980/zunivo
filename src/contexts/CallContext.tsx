@@ -11,11 +11,16 @@ import {
 import {
   dismissAndroidCallNotification,
   isNativeAndroid,
+  listenAndroidScreenFrames,
+  listenAndroidScreenShareState,
+  pauseAndroidScreenCapture,
   requestAndroidScreenCapture,
+  resumeAndroidScreenCapture,
   startAndroidCallService,
   stopAndroidCallService,
   stopAndroidScreenCapture,
 } from '../lib/nativeBridge';
+import { createNativeScreenShareBridge, type ScreenShareTrackBridge } from '../lib/screenShareBridge';
 import type {
   CallParticipantInfo,
   CallRecord,
@@ -57,6 +62,8 @@ export interface RemotePeerStream {
   profile?: PublicProfile;
   isMuted?: boolean;
   isCameraOff?: boolean;
+  isScreenSharing?: boolean;
+  isScreenSharePaused?: boolean;
 }
 
 interface CallContextValue {
@@ -72,6 +79,7 @@ interface CallContextValue {
   camEnabled: boolean;
   facingMode: 'user' | 'environment';
   screenSharing: boolean;
+  screenSharePaused: boolean;
   screenShareSupported: boolean;
   handRaised: boolean;
   audioOnlyMode: boolean;
@@ -103,6 +111,7 @@ interface CallContextValue {
   toggleCam: () => Promise<void>;
   flipCamera: () => Promise<void>;
   toggleScreenShare: () => Promise<void>;
+  togglePauseScreenShare: () => Promise<void>;
   toggleAudioOnly: () => void;
   setSpeakerOn: (on: boolean) => void;
   selectAudioOutput: (deviceId: string) => void;
@@ -134,6 +143,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [camEnabled, setCamEnabled] = useState(true);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [screenSharing, setScreenSharing] = useState(false);
+  const [screenSharePaused, setScreenSharePaused] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
   const [audioOnlyMode, setAudioOnlyMode] = useState(false);
   const [speakerOn, setSpeakerOnState] = useState(true);
@@ -154,6 +164,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const rawCameraStreamRef = useRef<MediaStream | null>(null);
   const activeSendStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const nativeScreenBridgeRef = useRef<ScreenShareTrackBridge | null>(null);
+  const nativeScreenCleanupRef = useRef<Array<() => void>>([]);
+  const screenShareStartingRef = useRef(false);
   const effectCanvasRafRef = useRef<number | null>(null);
   const effectVideoElRef = useRef<HTMLVideoElement | null>(null);
   const effectStreamRef = useRef<MediaStream | null>(null);
@@ -278,17 +291,31 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         dbWatchChannelRef.current = null;
       }
 
+      nativeScreenCleanupRef.current.forEach((fn) => {
+        try {
+          fn();
+        } catch {
+          // ignore
+        }
+      });
+      nativeScreenCleanupRef.current = [];
+      nativeScreenBridgeRef.current?.stop();
+      nativeScreenBridgeRef.current = null;
+      screenShareStartingRef.current = false;
+
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
       rawCameraStreamRef.current?.getTracks().forEach((t) => t.stop());
       rawCameraStreamRef.current = null;
       activeSendStreamRef.current = null;
 
+      void stopAndroidScreenCapture();
       void stopAndroidCallService();
 
       setLocalStream(null);
       setRemotePeers([]);
       setScreenSharing(false);
+      setScreenSharePaused(false);
       setAudioOnlyMode(false);
       setVideoEffectState('none');
       setActiveSpeakerId(null);
@@ -337,15 +364,37 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return session;
   }, []);
 
-  // Replace active video track across all connected peers
-  const replaceOutgoingVideoTrack = useCallback(async (newTrack: MediaStreamTrack | null) => {
-    for (const pc of pcsRef.current.values()) {
-      const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-      if (sender) {
-        await sender.replaceTrack(newTrack);
+  // Replace or add active video track across ALL connected peers (with automatic SDP renegotiation for voice->screen upgrades)
+  const replaceOutgoingVideoTrack = useCallback(
+    async (newTrack: MediaStreamTrack | null, ownerStream?: MediaStream | null) => {
+      const ch = rtcChannelRef.current;
+      const myId = user?.id;
+      for (const [peerId, pc] of pcsRef.current.entries()) {
+        const videoSender =
+          pc.getSenders().find((s) => s.track?.kind === 'video') ??
+          pc.getTransceivers().find((t) => t.receiver.track?.kind === 'video')?.sender;
+        if (videoSender) {
+          await videoSender.replaceTrack(newTrack);
+        } else if (newTrack) {
+          pc.addTrack(newTrack, ownerStream ?? activeSendStreamRef.current ?? new MediaStream([newTrack]));
+          if (ch && myId && pc.signalingState === 'stable') {
+            try {
+              const offer = await pc.createOffer();
+              await pc.setLocalDescription(offer);
+              void ch.send({
+                type: 'broadcast',
+                event: 'rtc-offer',
+                payload: { from: myId, to: peerId, sdp: offer },
+              });
+            } catch {
+              // ignore renegotiation race
+            }
+          }
+        }
       }
-    }
-  }, []);
+    },
+    [user?.id],
+  );
 
   // Start real-time active speaker & WebRTC quality monitoring when connected
   const startTelemetryLoops = useCallback(() => {
@@ -787,6 +836,12 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     ...p,
                     isMuted: typeof payload.isMuted === 'boolean' ? payload.isMuted : p.isMuted,
                     isCameraOff: typeof payload.isCameraOff === 'boolean' ? payload.isCameraOff : p.isCameraOff,
+                    isScreenSharing:
+                      typeof payload.isScreenSharing === 'boolean' ? payload.isScreenSharing : p.isScreenSharing,
+                    isScreenSharePaused:
+                      typeof payload.isScreenSharePaused === 'boolean'
+                        ? payload.isScreenSharePaused
+                        : p.isScreenSharePaused,
                   }
                 : p,
             ),
@@ -1328,108 +1383,193 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await refreshCallSession(call.id);
   }, [handRaised, user?.id, refreshCallSession]);
 
-  const toggleScreenShare = useCallback(async () => {
-    if (screenSharing) {
+  const broadcastScreenShareState = useCallback(
+    (sharing: boolean, paused: boolean) => {
+      if (rtcChannelRef.current && user?.id) {
+        void rtcChannelRef.current.send({
+          type: 'broadcast',
+          event: 'peer-media-state',
+          payload: { from: user.id, isScreenSharing: sharing, isScreenSharePaused: paused },
+        });
+      }
+      if (activeCallRef.current && user?.id) {
+        void supabase
+          .from('call_participants')
+          .update({ is_screen_sharing: sharing })
+          .eq('call_id', activeCallRef.current.id)
+          .eq('user_id', user.id);
+      }
+    },
+    [user?.id],
+  );
+
+  const stopActiveScreenShare = useCallback(
+    async (note = 'Screen sharing stopped.') => {
+      screenShareStartingRef.current = false;
+      nativeScreenCleanupRef.current.forEach((fn) => {
+        try {
+          fn();
+        } catch {
+          // ignore
+        }
+      });
+      nativeScreenCleanupRef.current = [];
+      nativeScreenBridgeRef.current?.stop();
+      nativeScreenBridgeRef.current = null;
+
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
       await stopAndroidScreenCapture();
+
       setScreenSharing(false);
-      if (activeCallRef.current && user?.id) {
-        void supabase
-          .from('call_participants')
-          .update({ is_screen_sharing: false })
-          .eq('call_id', activeCallRef.current.id)
-          .eq('user_id', user.id);
-      }
+      setScreenSharePaused(false);
+      broadcastScreenShareState(false, false);
+
       const camTrack = rawCameraStreamRef.current?.getVideoTracks()[0] ?? null;
-      await replaceOutgoingVideoTrack(camTrack);
-      if (rawCameraStreamRef.current) setLocalStream(new MediaStream(rawCameraStreamRef.current.getTracks()));
-      setStatusNote('Screen sharing stopped.');
-      setTimeout(() => setStatusNote(null), 2200);
-      return;
+      await replaceOutgoingVideoTrack(camTrack, rawCameraStreamRef.current);
+      if (rawCameraStreamRef.current) {
+        const restored = new MediaStream(rawCameraStreamRef.current.getTracks());
+        activeSendStreamRef.current = restored;
+        setLocalStream(restored);
+      }
+      setStatusNote(note);
+      setTimeout(() => setStatusNote(null), 2400);
+    },
+    [broadcastScreenShareState, replaceOutgoingVideoTrack],
+  );
+
+  const togglePauseScreenShare = useCallback(async () => {
+    if (!screenSharing) return;
+    const nextPaused = !screenSharePaused;
+    setScreenSharePaused(nextPaused);
+
+    if (isNativeAndroid()) {
+      if (nextPaused) {
+        await pauseAndroidScreenCapture();
+        nativeScreenBridgeRef.current?.renderPausedBanner('Paused by presenter — tap Resume to continue');
+      } else {
+        await resumeAndroidScreenCapture();
+      }
+    } else if (screenStreamRef.current) {
+      screenStreamRef.current.getVideoTracks().forEach((t) => {
+        t.enabled = !nextPaused;
+      });
     }
 
-    // Native Android path: invoke real Android MediaProjection permission + foregroundServiceType="mediaProjection"
+    broadcastScreenShareState(true, nextPaused);
+    setStatusNote(nextPaused ? 'Screen sharing paused.' : 'Screen sharing resumed.');
+    setTimeout(() => setStatusNote(null), 2200);
+  }, [screenSharing, screenSharePaused, broadcastScreenShareState]);
+
+  const toggleScreenShare = useCallback(async () => {
+    if (screenSharing) {
+      await stopActiveScreenShare('Screen sharing stopped.');
+      return;
+    }
+    if (screenShareStartingRef.current) return;
+
+    // 1. REAL NATIVE ANDROID PATH: MediaProjection -> VirtualDisplay -> ImageReader -> WebRTC MediaStreamTrack
     if (isNativeAndroid()) {
-      const nativeRes = await requestAndroidScreenCapture();
-      if (!nativeRes.granted) {
-        setStatusNote(nativeRes.reason || 'Android screen capture permission was declined.');
-        setTimeout(() => setStatusNote(null), 3500);
-        return;
-      }
-      // Attempt WebView getDisplayMedia if Chromium WebView exposes it alongside MediaProjection
-      if (typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function') {
-        try {
-          const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-          const screenTrack = displayStream.getVideoTracks()[0];
-          if (screenTrack) {
-            screenStreamRef.current = displayStream;
-            setScreenSharing(true);
-            await replaceOutgoingVideoTrack(screenTrack);
-            const audioTracks = rawCameraStreamRef.current?.getAudioTracks() ?? [];
-            setLocalStream(new MediaStream([...audioTracks, screenTrack]));
-            screenTrack.onended = () => {
-              void stopAndroidScreenCapture();
-              setScreenSharing(false);
-              screenStreamRef.current = null;
-            };
-            return;
-          }
-        } catch {
-          // Fall through cleanly to active Android MediaProjection session notification
+      screenShareStartingRef.current = true;
+      try {
+        const nativeRes = await requestAndroidScreenCapture();
+        if (!nativeRes.granted) {
+          setStatusNote(nativeRes.reason || 'Android screen capture permission was declined.');
+          setTimeout(() => setStatusNote(null), 3500);
+          return;
         }
+
+        const bridge = createNativeScreenShareBridge(540, 960);
+        nativeScreenBridgeRef.current = bridge;
+        screenStreamRef.current = bridge.stream;
+
+        const offFrame = await listenAndroidScreenFrames((frame) => {
+          bridge.pushFrame(frame);
+        });
+        const offState = await listenAndroidScreenShareState((ev) => {
+          if (ev.state === 'paused' || ev.state === 'paused_screen_locked' || ev.state === 'paused_visibility') {
+            setScreenSharePaused(true);
+            bridge.renderPausedBanner(ev.reason);
+            broadcastScreenShareState(true, true);
+            setStatusNote(ev.reason || 'Screen sharing paused.');
+          } else if (ev.state === 'active') {
+            setScreenSharePaused(false);
+            broadcastScreenShareState(true, false);
+          } else if (ev.state === 'revoked_by_os' || ev.state === 'stopped_from_notification' || ev.state === 'error') {
+            void stopActiveScreenShare(ev.reason || 'Screen sharing ended.');
+          }
+        });
+        nativeScreenCleanupRef.current = [offFrame, offState];
+
+        const audioTracks = rawCameraStreamRef.current?.getAudioTracks() ?? [];
+        const combinedStream = new MediaStream([...audioTracks, bridge.videoTrack]);
+        activeSendStreamRef.current = combinedStream;
+        setLocalStream(combinedStream);
+        setScreenSharing(true);
+        setScreenSharePaused(false);
+        setAudioOnlyMode(false);
+
+        await replaceOutgoingVideoTrack(bridge.videoTrack, combinedStream);
+        broadcastScreenShareState(true, false);
+        setStatusNote(
+          nativeRes.singleAppPickerSupported
+            ? 'Streaming your Android screen live to call participants.'
+            : 'Streaming your Android display live to call participants.',
+        );
+        setTimeout(() => setStatusNote(null), 3200);
+      } catch (err) {
+        await stopActiveScreenShare(
+          err instanceof Error ? `Screen share failed: ${err.message}` : 'Could not start Android screen stream.',
+        );
+      } finally {
+        screenShareStartingRef.current = false;
       }
-      setScreenSharing(true);
-      if (activeCallRef.current && user?.id) {
-        void supabase
-          .from('call_participants')
-          .update({ is_screen_sharing: true })
-          .eq('call_id', activeCallRef.current.id)
-          .eq('user_id', user.id);
-      }
-      setStatusNote(
-        'Android MediaProjection service active. Note: full remote screen video stream requires WebView getDisplayMedia or native LiveKit SDK on this Android WebView.',
-      );
       return;
     }
 
     if (!screenShareSupported) {
-      setStatusNote('Screen sharing requires Chrome/Edge/Firefox desktop or ZUNIVO Android MediaProjection.');
+      setStatusNote('Screen sharing requires Chrome/Edge/Firefox desktop or ZUNIVO Android.');
       setTimeout(() => setStatusNote(null), 3400);
       return;
     }
 
+    // 2. DESKTOP / WEB BROWSER PATH: getDisplayMedia -> real WebRTC MediaStreamTrack
+    screenShareStartingRef.current = true;
     try {
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 24, max: 30 } },
+        audio: false,
+      });
       const screenTrack = displayStream.getVideoTracks()[0];
       if (!screenTrack) return;
-      screenStreamRef.current = displayStream;
-      setScreenSharing(true);
-      await replaceOutgoingVideoTrack(screenTrack);
-      if (activeCallRef.current && user?.id) {
-        void supabase
-          .from('call_participants')
-          .update({ is_screen_sharing: true })
-          .eq('call_id', activeCallRef.current.id)
-          .eq('user_id', user.id);
-      }
 
+      screenStreamRef.current = displayStream;
       const audioTracks = rawCameraStreamRef.current?.getAudioTracks() ?? [];
-      setLocalStream(new MediaStream([...audioTracks, screenTrack]));
+      const combinedStream = new MediaStream([...audioTracks, screenTrack]);
+      activeSendStreamRef.current = combinedStream;
+      setLocalStream(combinedStream);
+      setScreenSharing(true);
+      setScreenSharePaused(false);
+      setAudioOnlyMode(false);
+
+      await replaceOutgoingVideoTrack(screenTrack, combinedStream);
+      broadcastScreenShareState(true, false);
 
       screenTrack.onended = () => {
-        setScreenSharing(false);
-        screenStreamRef.current = null;
-        const camTrack = rawCameraStreamRef.current?.getVideoTracks()[0] ?? null;
-        void replaceOutgoingVideoTrack(camTrack);
-        if (rawCameraStreamRef.current) {
-          setLocalStream(new MediaStream(rawCameraStreamRef.current.getTracks()));
-        }
+        void stopActiveScreenShare('Screen sharing stopped.');
       };
     } catch {
       // User dismissed screen-share permission prompt
+    } finally {
+      screenShareStartingRef.current = false;
     }
-  }, [screenSharing, screenShareSupported, replaceOutgoingVideoTrack, user?.id]);
+  }, [
+    screenSharing,
+    screenShareSupported,
+    stopActiveScreenShare,
+    replaceOutgoingVideoTrack,
+    broadcastScreenShareState,
+  ]);
 
   // Real-time Canvas2D video effect processor (Soft Background Vignette Blur + Studio Color Presets)
   const setVideoEffect = useCallback(
@@ -1538,6 +1678,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         camEnabled,
         facingMode,
         screenSharing,
+        screenSharePaused,
         screenShareSupported,
         handRaised,
         audioOnlyMode,
@@ -1564,6 +1705,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         toggleCam,
         flipCamera,
         toggleScreenShare,
+        togglePauseScreenShare,
         toggleAudioOnly,
         setSpeakerOn: setSpeakerOnState,
         selectAudioOutput: setSelectedAudioOutputId,

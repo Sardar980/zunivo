@@ -235,6 +235,15 @@ public class ZunivoNativePlugin extends Plugin {
     @PluginMethod
     public void requestAndroidScreenCapture(PluginCall call) {
         try {
+            if (ZunivoScreenCaptureService.isRunning) {
+                JSObject ret = new JSObject();
+                ret.put("granted", true);
+                ret.put("serviceStarted", true);
+                ret.put("alreadyRunning", true);
+                ret.put("sdkInt", Build.VERSION.SDK_INT);
+                call.resolve(ret);
+                return;
+            }
             android.media.projection.MediaProjectionManager mpm =
                     (android.media.projection.MediaProjectionManager) getContext().getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             if (mpm == null) {
@@ -244,6 +253,7 @@ public class ZunivoNativePlugin extends Plugin {
                 call.resolve(ret);
                 return;
             }
+            // Android 14+ (API 34+) natively allows the user to choose "Share a single app" or "Share entire screen"
             Intent captureIntent = mpm.createScreenCaptureIntent();
             startActivityForResult(call, captureIntent, "handleScreenCaptureResult");
         } catch (Exception e) {
@@ -259,10 +269,34 @@ public class ZunivoNativePlugin extends Plugin {
         if (call == null) return;
         JSObject ret = new JSObject();
         if (result.getResultCode() == android.app.Activity.RESULT_OK && result.getData() != null) {
+            ZunivoScreenCaptureService.pendingResultCode = result.getResultCode();
+            ZunivoScreenCaptureService.pendingResultData = result.getData();
+            ZunivoScreenCaptureService.setFrameCallback(new ZunivoScreenCaptureService.FrameCallback() {
+                @Override
+                public void onFrame(String base64Jpeg, int width, int height, long timestampMs) {
+                    JSObject payload = new JSObject();
+                    payload.put("jpegBase64", base64Jpeg);
+                    payload.put("width", width);
+                    payload.put("height", height);
+                    payload.put("ts", timestampMs);
+                    notifyListeners("androidScreenFrame", payload);
+                }
+
+                @Override
+                public void onStateChanged(String state, String reason) {
+                    JSObject payload = new JSObject();
+                    payload.put("state", state);
+                    payload.put("reason", reason);
+                    notifyListeners("androidScreenShareState", payload);
+                }
+            });
+
             Intent svc = new Intent(getContext(), ZunivoScreenCaptureService.class);
             ContextCompat.startForegroundService(getContext(), svc);
             ret.put("granted", true);
             ret.put("serviceStarted", true);
+            ret.put("streamingNativeFrames", true);
+            ret.put("singleAppPickerSupported", Build.VERSION.SDK_INT >= 34);
             ret.put("sdkInt", Build.VERSION.SDK_INT);
             call.resolve(ret);
         } else {
@@ -273,8 +307,26 @@ public class ZunivoNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void pauseAndroidScreenCapture(PluginCall call) {
+        ZunivoScreenCaptureService.setPaused(true);
+        JSObject ret = new JSObject();
+        ret.put("paused", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void resumeAndroidScreenCapture(PluginCall call) {
+        ZunivoScreenCaptureService.setPaused(false);
+        JSObject ret = new JSObject();
+        ret.put("paused", false);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void stopAndroidScreenCapture(PluginCall call) {
         try {
+            ZunivoScreenCaptureService.requestStopFromPlugin();
+            ZunivoScreenCaptureService.setFrameCallback(null);
             Intent svc = new Intent(getContext(), ZunivoScreenCaptureService.class);
             getContext().stopService(svc);
         } catch (Exception ignored) {

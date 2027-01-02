@@ -11,8 +11,10 @@ import {
   MonitorOff,
   MonitorUp,
   MoreHorizontal,
+  Pause,
   PhoneCall,
   PhoneOff,
+  Play,
   Radio,
   Search,
   Shield,
@@ -106,6 +108,7 @@ export const GlobalCallOverlay: React.FC = () => {
     camEnabled,
     facingMode,
     screenSharing,
+    screenSharePaused,
     handRaised,
     audioOnlyMode,
     speakerOn,
@@ -128,6 +131,7 @@ export const GlobalCallOverlay: React.FC = () => {
     toggleCam,
     flipCamera,
     toggleScreenShare,
+    togglePauseScreenShare,
     toggleAudioOnly,
     setSpeakerOn,
     selectAudioOutput,
@@ -137,9 +141,11 @@ export const GlobalCallOverlay: React.FC = () => {
   } = useCall();
 
   const [swappedMain, setSwappedMain] = useState(false);
+  const [screenFullscreen, setScreenFullscreen] = useState(false);
   const [pipCorner, setPipCorner] = useState<CornerPos>('bottom-right');
   const [pipDragOffset, setPipDragOffset] = useState<{ x: number; y: number } | null>(null);
   const pipStartRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const callContainerRef = useRef<HTMLDivElement>(null);
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [hostControlsOpen, setHostControlsOpen] = useState(false);
@@ -361,11 +367,30 @@ export const GlobalCallOverlay: React.FC = () => {
     );
   }
 
-  // 3. FULL-SCREEN IMMERSIVE VOICE / VIDEO / GROUP CALL EXPERIENCE
+  // 3. FULL-SCREEN IMMERSIVE VOICE / VIDEO / GROUP / SCREEN-SHARE CALL EXPERIENCE
   const primaryRemote = remotePeers[0] ?? null;
-  const showMultiGrid = isGroupCall && remotePeers.length > 1;
-  const hasActiveLocalVideo = Boolean(localStream && localStream.getVideoTracks().length > 0 && camEnabled && !audioOnlyMode);
-  const hasActiveRemoteVideo = Boolean(primaryRemote && primaryRemote.stream.getVideoTracks().length > 0 && !primaryRemote.isCameraOff);
+  const remoteScreenSharer = remotePeers.find((p) => p.isScreenSharing) ?? null;
+  const showMultiGrid = isGroupCall && remotePeers.length > 1 && !remoteScreenSharer;
+  const hasActiveLocalVideo = Boolean(localStream && localStream.getVideoTracks().length > 0 && (camEnabled || screenSharing) && !audioOnlyMode);
+  const hasActiveRemoteVideo = Boolean(
+    primaryRemote &&
+      primaryRemote.stream.getVideoTracks().length > 0 &&
+      (!primaryRemote.isCameraOff || primaryRemote.isScreenSharing),
+  );
+  const showVideoStage =
+    !audioOnlyMode &&
+    (isVideoCall || screenSharing || Boolean(remoteScreenSharer) || remotePeers.some((p) => p.stream.getVideoTracks().length > 0));
+
+  const toggleScreenFullscreen = () => {
+    const el = callContainerRef.current;
+    if (!document.fullscreenElement && el?.requestFullscreen) {
+      void el.requestFullscreen().then(() => setScreenFullscreen(true)).catch(() => setScreenFullscreen((v) => !v));
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().then(() => setScreenFullscreen(false)).catch(() => setScreenFullscreen(false));
+    } else {
+      setScreenFullscreen((v) => !v);
+    }
+  };
 
   const pipPositionStyle: React.CSSProperties = {
     top: pipCorner.startsWith('top') ? 'calc(var(--safe-top) + 74px)' : undefined,
@@ -422,21 +447,90 @@ export const GlobalCallOverlay: React.FC = () => {
   );
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Active ZUNIVO Call" className="z-call-fullscreen">
-      {/* MAIN VIDEO OR VOICE CANVAS */}
-      {isVideoCall && !audioOnlyMode ? (
-        showMultiGrid ? (
+    <div ref={callContainerRef} role="dialog" aria-modal="true" aria-label="Active ZUNIVO Call" className="z-call-fullscreen">
+      {/* MAIN VIDEO, SCREEN-SHARE OR VOICE CANVAS */}
+      {showVideoStage ? (
+        remoteScreenSharer ? (
+          /* DEDICATED REMOTE SCREEN-SHARING PRESENTATION STAGE (1:1 & GROUP) */
+          <div
+            className="z-call-stage-1to1"
+            style={{ background: '#04070f', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center' }}
+          >
+            <VideoSurface
+              stream={remoteScreenSharer.stream}
+              audioOutputId={selectedAudioOutputId}
+              speakerOn={speakerOn}
+              style={{ objectFit: 'contain', background: '#04070f' }}
+            />
+            {/* Keep other group peers' audio active while focused on the shared screen */}
+            {remotePeers
+              .filter((rp) => rp.userId !== remoteScreenSharer.userId)
+              .map((rp) => (
+                <VideoSurface
+                  key={rp.userId}
+                  stream={rp.stream}
+                  audioOutputId={selectedAudioOutputId}
+                  speakerOn={speakerOn}
+                  style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
+                />
+              ))}
+            <div
+              style={{
+                position: 'absolute',
+                top: 'calc(var(--safe-top) + 64px)',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 18,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '6px 12px',
+                borderRadius: 999,
+                background: 'rgba(15, 23, 42, 0.84)',
+                border: '1px solid rgba(96, 165, 250, 0.45)',
+                color: '#f8fafc',
+                fontSize: '0.76rem',
+                fontWeight: 600,
+                backdropFilter: 'blur(12px)',
+                maxWidth: 'calc(100% - 24px)',
+              }}
+            >
+              <MonitorUp size={14} style={{ color: '#60a5fa', flexShrink: 0 }} />
+              <span className="truncate">
+                Viewing {remoteScreenSharer.profile?.display_name ?? 'Participant'}&apos;s screen
+                {remoteScreenSharer.isScreenSharePaused ? ' (Paused)' : ''}
+              </span>
+              <button
+                type="button"
+                onClick={toggleScreenFullscreen}
+                aria-label={screenFullscreen ? 'Exit fullscreen screen view' : 'Fullscreen screen view'}
+                style={{
+                  padding: '3px 8px',
+                  borderRadius: 999,
+                  background: 'rgba(59, 130, 246, 0.28)',
+                  color: '#dbeafe',
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  flexShrink: 0,
+                }}
+              >
+                {screenFullscreen ? 'Exit Full' : 'Fullscreen'}
+              </button>
+            </div>
+          </div>
+        ) : showMultiGrid ? (
           /* MULTI-PERSON GROUP VIDEO GRID */
           <div className={`z-call-group-grid count-${Math.min(remotePeers.length + 1, 6)}`}>
             {remotePeers.map((rp) => {
               const speaking = activeSpeakerId === rp.userId;
               return (
                 <div key={rp.userId} className={`z-call-grid-tile ${speaking ? 'speaking' : ''}`}>
-                  {rp.stream.getVideoTracks().length > 0 && !rp.isCameraOff ? (
+                  {rp.stream.getVideoTracks().length > 0 && (!rp.isCameraOff || rp.isScreenSharing) ? (
                     <VideoSurface
                       stream={rp.stream}
                       audioOutputId={selectedAudioOutputId}
                       speakerOn={speakerOn}
+                      style={rp.isScreenSharing ? { objectFit: 'contain', background: '#04070f' } : undefined}
                     />
                   ) : (
                     <div className="z-call-tile-placeholder">
@@ -453,14 +547,19 @@ export const GlobalCallOverlay: React.FC = () => {
             {/* Local user tile inside group grid */}
             <div className="z-call-grid-tile">
               {hasActiveLocalVideo ? (
-                <VideoSurface stream={localStream} muted mirror={facingMode === 'user' && !screenSharing} />
+                <VideoSurface
+                  stream={localStream}
+                  muted
+                  mirror={facingMode === 'user' && !screenSharing}
+                  style={screenSharing ? { objectFit: 'contain', background: '#04070f' } : undefined}
+                />
               ) : (
                 <div className="z-call-tile-placeholder">
                   <UserAvatar name={profile?.display_name ?? 'You'} src={profile?.avatar_url} size={68} />
                 </div>
               )}
               <div className="z-call-tile-label">
-                <span>You</span>
+                <span>{screenSharing ? 'Your Screen' : 'You'}</span>
                 {!micEnabled && <MicOff size={12} style={{ color: '#f87171' }} />}
               </div>
             </div>
@@ -475,6 +574,7 @@ export const GlobalCallOverlay: React.FC = () => {
                   stream={primaryRemote.stream}
                   audioOutputId={selectedAudioOutputId}
                   speakerOn={speakerOn}
+                  style={primaryRemote.isScreenSharing ? { objectFit: 'contain', background: '#04070f' } : undefined}
                 />
               ) : (
                 <div className="z-call-voice-stage">
@@ -501,7 +601,12 @@ export const GlobalCallOverlay: React.FC = () => {
                 </div>
               )
             ) : hasActiveLocalVideo ? (
-              <VideoSurface stream={localStream} muted mirror={facingMode === 'user' && !screenSharing} />
+              <VideoSurface
+                stream={localStream}
+                muted
+                mirror={facingMode === 'user' && !screenSharing}
+                style={screenSharing ? { objectFit: 'contain', background: '#04070f' } : undefined}
+              />
             ) : (
               <div className="z-call-voice-stage">
                 <UserAvatar name={profile?.display_name ?? 'You'} src={profile?.avatar_url} size={112} />
@@ -526,7 +631,12 @@ export const GlobalCallOverlay: React.FC = () => {
             >
               {!swappedMain ? (
                 hasActiveLocalVideo ? (
-                  <VideoSurface stream={localStream} muted mirror={facingMode === 'user' && !screenSharing} />
+                  <VideoSurface
+                    stream={localStream}
+                    muted
+                    mirror={facingMode === 'user' && !screenSharing}
+                    style={screenSharing ? { objectFit: 'contain', background: '#04070f' } : undefined}
+                  />
                 ) : (
                   <div className="z-call-tile-placeholder">
                     <UserAvatar name={profile?.display_name ?? 'You'} src={profile?.avatar_url} size={46} />
@@ -543,7 +653,9 @@ export const GlobalCallOverlay: React.FC = () => {
                   <UserAvatar name={displayTitle} src={primaryPeer?.avatar_url} size={46} />
                 </div>
               )}
-              <span className="z-call-pip-tag">{!swappedMain ? 'You' : primaryPeer?.display_name ?? 'Peer'}</span>
+              <span className="z-call-pip-tag">
+                {!swappedMain ? (screenSharing ? 'Your Screen' : 'You') : primaryPeer?.display_name ?? 'Peer'}
+              </span>
             </div>
           </div>
         )
@@ -639,7 +751,7 @@ export const GlobalCallOverlay: React.FC = () => {
           >
             {screenSharing ? <MonitorOff size={16} /> : <MonitorUp size={16} />}
           </button>
-          {isVideoCall && !showMultiGrid && !audioOnlyMode && (
+          {showVideoStage && !showMultiGrid && !remoteScreenSharer && (
             <button
               type="button"
               className="z-call-hud-btn"
@@ -666,9 +778,70 @@ export const GlobalCallOverlay: React.FC = () => {
         </div>
       </div>
 
+      {/* LOCAL PRESENTER LIVE SCREEN-SHARING CONTROLS BAR */}
+      {screenSharing && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 'calc(var(--safe-top) + 64px)',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 19,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '6px 12px',
+            borderRadius: 999,
+            background: screenSharePaused ? 'rgba(180, 83, 9, 0.9)' : 'rgba(29, 78, 216, 0.9)',
+            border: '1px solid rgba(255, 255, 255, 0.28)',
+            color: '#ffffff',
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            backdropFilter: 'blur(10px)',
+            maxWidth: 'calc(100% - 20px)',
+          }}
+        >
+          <MonitorUp size={14} style={{ flexShrink: 0 }} />
+          <span className="truncate">{screenSharePaused ? 'Screen Share Paused' : 'Sharing Your Screen Live'}</span>
+          <button
+            type="button"
+            onClick={() => void togglePauseScreenShare()}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '3px 8px',
+              borderRadius: 999,
+              background: 'rgba(255,255,255,0.2)',
+              color: '#fff',
+              fontSize: '0.7rem',
+              fontWeight: 700,
+              flexShrink: 0,
+            }}
+          >
+            {screenSharePaused ? <><Play size={11} /> Resume</> : <><Pause size={11} /> Pause</>}
+          </button>
+          <button
+            type="button"
+            onClick={() => void toggleScreenShare()}
+            style={{
+              padding: '3px 8px',
+              borderRadius: 999,
+              background: 'rgba(239, 68, 68, 0.92)',
+              color: '#fff',
+              fontSize: '0.7rem',
+              fontWeight: 700,
+              flexShrink: 0,
+            }}
+          >
+            Stop
+          </button>
+        </div>
+      )}
+
       {/* LIVE STATUS / ERROR TOAST INSIDE CALL */}
       {(statusNote || callError) && (
-        <div className="z-call-status-banner">
+        <div className="z-call-status-banner" style={screenSharing || remoteScreenSharer ? { top: 'calc(var(--safe-top) + 112px)' } : undefined}>
           <span>{callError || statusNote}</span>
           {callError && (
             <button type="button" onClick={clearError} style={{ color: '#fff', marginLeft: 8 }} aria-label="Dismiss">

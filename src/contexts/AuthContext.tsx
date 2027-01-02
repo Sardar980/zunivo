@@ -244,7 +244,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               p_fcm_token: fcmToken,
               p_platform: 'android',
               p_device_name: deviceName,
-              p_app_version: '3.1.0',
+              p_app_version: '4.0.0',
             });
           },
           (deepLinkPath) => {
@@ -326,7 +326,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           p_fcm_token: pending.refreshedFcmToken,
           p_platform: 'android',
           p_device_name: 'ZUNIVO Android Device',
-          p_app_version: '3.1.0',
+          p_app_version: '4.0.0',
         });
       }
       if (pending.declinedCallId) {

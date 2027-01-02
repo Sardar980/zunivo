@@ -23,6 +23,7 @@ const ChatsPage = lazy(() => import('./pages/ChatsPage').then((m) => ({ default:
 const CallsPage = lazy(() => import('./pages/CallsPage').then((m) => ({ default: m.CallsPage })));
 const ChannelsPage = lazy(() => import('./pages/ChannelsPage').then((m) => ({ default: m.ChannelsPage })));
 const EcosystemHubPage = lazy(() => import('./pages/EcosystemHubPage').then((m) => ({ default: m.EcosystemHubPage })));
+const InnovationStudioPage = lazy(() => import('./pages/InnovationStudioPage').then((m) => ({ default: m.InnovationStudioPage })));
 const ClipsPage = lazy(() => import('./pages/ClipsPage').then((m) => ({ default: m.ClipsPage })));
 const StoriesPage = lazy(() => import('./pages/StoriesPage').then((m) => ({ default: m.StoriesPage })));
 const LivePage = lazy(() => import('./pages/LivePage').then((m) => ({ default: m.LivePage })));
@@ -133,6 +134,11 @@ const AppRoutes: React.FC = () => {
         <Route path="/channels" element={<AppShell><ChannelsPage /></AppShell>} />
         <Route path="/ecosystem" element={<AppShell><EcosystemHubPage /></AppShell>} />
         <Route path="/vault" element={<AppShell><EcosystemHubPage initialTab="vault" /></AppShell>} />
+        <Route path="/innovation" element={<AppShell><InnovationStudioPage /></AppShell>} />
+        <Route path="/language-bridge" element={<AppShell><InnovationStudioPage initialTab="language" /></AppShell>} />
+        <Route path="/privacy-room" element={<AppShell><InnovationStudioPage initialTab="privacy" /></AppShell>} />
+        <Route path="/timeline" element={<AppShell><InnovationStudioPage initialTab="timeline" /></AppShell>} />
+        <Route path="/share-hub" element={<AppShell><InnovationStudioPage initialTab="sharehub" /></AppShell>} />
         <Route path="/clips" element={<AppShell><ClipsPage /></AppShell>} />
         <Route path="/stories" element={<AppShell><StoriesPage /></AppShell>} />
         <Route path="/live" element={<AppShell><LivePage /></AppShell>} />

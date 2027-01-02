@@ -20,8 +20,26 @@ interface ZunivoNativePluginInterface {
   setActiveConversation(options: { conversationId: string }): Promise<{ ok: boolean }>;
   dismissCallNotification(options: { callId: string }): Promise<{ ok: boolean }>;
   consumePendingNativeState(): Promise<{ refreshedFcmToken: string | null; declinedCallId: string | null }>;
-  requestAndroidScreenCapture(): Promise<{ granted: boolean; serviceStarted?: boolean; sdkInt?: number; reason?: string }>;
+  requestAndroidScreenCapture(): Promise<{
+    granted: boolean;
+    serviceStarted?: boolean;
+    streamingNativeFrames?: boolean;
+    singleAppPickerSupported?: boolean;
+    alreadyRunning?: boolean;
+    sdkInt?: number;
+    reason?: string;
+  }>;
+  pauseAndroidScreenCapture(): Promise<{ paused: boolean }>;
+  resumeAndroidScreenCapture(): Promise<{ paused: boolean }>;
   stopAndroidScreenCapture(): Promise<{ stopped: boolean }>;
+  addListener(
+    eventName: 'androidScreenFrame',
+    listenerFunc: (data: { jpegBase64: string; width: number; height: number; ts: number }) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener(
+    eventName: 'androidScreenShareState',
+    listenerFunc: (data: { state: string; reason?: string }) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
 }
 
 const ZunivoNative = registerPlugin<ZunivoNativePluginInterface>('ZunivoNative');
@@ -421,6 +439,9 @@ export async function consumePendingNativeAndroidState(): Promise<{
 export async function requestAndroidScreenCapture(): Promise<{
   granted: boolean;
   serviceStarted?: boolean;
+  streamingNativeFrames?: boolean;
+  singleAppPickerSupported?: boolean;
+  alreadyRunning?: boolean;
   sdkInt?: number;
   reason?: string;
 }> {
@@ -437,12 +458,58 @@ export async function requestAndroidScreenCapture(): Promise<{
   }
 }
 
+export async function pauseAndroidScreenCapture(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await ZunivoNative.pauseAndroidScreenCapture();
+  } catch {
+    // ignore
+  }
+}
+
+export async function resumeAndroidScreenCapture(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await ZunivoNative.resumeAndroidScreenCapture();
+  } catch {
+    // ignore
+  }
+}
+
 export async function stopAndroidScreenCapture(): Promise<void> {
   if (!isNativeAndroid()) return;
   try {
     await ZunivoNative.stopAndroidScreenCapture();
   } catch {
     // ignore
+  }
+}
+
+export async function listenAndroidScreenFrames(
+  onFrame: (frame: { jpegBase64: string; width: number; height: number; ts: number }) => void,
+): Promise<() => void> {
+  if (!isNativeAndroid()) return () => {};
+  try {
+    const handle = await ZunivoNative.addListener('androidScreenFrame', onFrame);
+    return () => {
+      void handle.remove();
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function listenAndroidScreenShareState(
+  onState: (ev: { state: string; reason?: string }) => void,
+): Promise<() => void> {
+  if (!isNativeAndroid()) return () => {};
+  try {
+    const handle = await ZunivoNative.addListener('androidScreenShareState', onState);
+    return () => {
+      void handle.remove();
+    };
+  } catch {
+    return () => {};
   }
 }
 
