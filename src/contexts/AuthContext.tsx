@@ -1,7 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { getOrCreateDeviceIdentity, type DeviceIdentityKeys } from '../lib/e2ee';
+import {
+  bindDeviceIdToActiveKey,
+  decryptEncryptedHistoryKeyBundleV2,
+  getOrCreateDeviceIdentity,
+  rememberMessageCek,
+  rememberV1ConversationKey,
+  type DeviceIdentityKeys,
+  type EncryptedHistorySyncBundle,
+} from '../lib/e2ee';
 import {
   consumePendingNativeAndroidState,
   getDeviceFingerprint,
@@ -18,10 +26,15 @@ interface AuthContextValue {
   user: User | null;
   profile: Profile | null;
   deviceId: string | null;
+  deviceLinkStatus: 'active' | 'pending_approval' | 'revoked' | null;
+  isPrimaryDevice: boolean;
   e2eeKeys: DeviceIdentityKeys | null;
+  e2eeReady: boolean;
+  keySyncVersion: number;
   loading: boolean;
   isOnline: boolean;
   refreshProfile: () => Promise<void>;
+  reloadE2eeIdentity: () => Promise<void>;
   signOutCurrent: () => Promise<void>;
   signOutAllDevices: () => Promise<void>;
 }
@@ -31,10 +44,15 @@ const AuthContext = createContext<AuthContextValue>({
   user: null,
   profile: null,
   deviceId: null,
+  deviceLinkStatus: null,
+  isPrimaryDevice: false,
   e2eeKeys: null,
+  e2eeReady: false,
+  keySyncVersion: 0,
   loading: true,
   isOnline: true,
   refreshProfile: async () => {},
+  reloadE2eeIdentity: async () => {},
   signOutCurrent: async () => {},
   signOutAllDevices: async () => {},
 });
@@ -46,7 +64,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
+  const [deviceLinkStatus, setDeviceLinkStatus] = useState<'active' | 'pending_approval' | 'revoked' | null>(null);
+  const [isPrimaryDevice, setIsPrimaryDevice] = useState(false);
   const [e2eeKeys, setE2eeKeys] = useState<DeviceIdentityKeys | null>(null);
+  const [e2eeReady, setE2eeReady] = useState(false);
+  const [keySyncVersion, setKeySyncVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
 
@@ -55,6 +77,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const syncedUidRef = useRef<string | null>(null);
   const deepLinkListenerBoundRef = useRef(false);
+  const deviceIdRef = useRef<string | null>(null);
+  const e2eeKeysRef = useRef<DeviceIdentityKeys | null>(null);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -120,9 +144,56 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
+  const consumeApprovedKeyBundles = useCallback(
+    async (uid: string, devId: string, keys: DeviceIdentityKeys): Promise<boolean> => {
+      const { data: bundles } = await supabase
+        .from('device_link_sessions')
+        .select('id, encrypted_key_sync_bundle')
+        .eq('user_id', uid)
+        .eq('requesting_device_id', devId)
+        .eq('status', 'approved')
+        .not('encrypted_key_sync_bundle', 'is', null)
+        .order('updated_at', { ascending: false })
+        .limit(5);
+
+      if (!bundles?.length) return false;
+      let importedAny = false;
+      for (const row of bundles) {
+        const dec = await decryptEncryptedHistoryKeyBundleV2(
+          keys.privateKey,
+          devId,
+          row.encrypted_key_sync_bundle as unknown as EncryptedHistorySyncBundle,
+        );
+        if (dec) {
+          for (const [mid, cek] of Object.entries(dec.ceks)) {
+            await rememberMessageCek(uid, mid, cek);
+          }
+          for (const [tag, rawKey] of Object.entries(dec.v1ConvKeys)) {
+            const convPart = tag.split(':')[0];
+            if (convPart && rawKey) {
+              await rememberV1ConversationKey(uid, convPart, null, rawKey);
+            }
+          }
+          await supabase
+            .from('device_link_sessions')
+            .update({ status: 'completed', updated_at: new Date().toISOString() })
+            .eq('id', row.id);
+          importedAny = true;
+        }
+      }
+      if (importedAny) {
+        setKeySyncVersion((v) => v + 1);
+      }
+      return importedAny;
+    },
+    [],
+  );
+
   const syncDeviceAndKeys = useCallback(async (uid: string) => {
+    setE2eeReady(false);
     try {
       const keys = await getOrCreateDeviceIdentity(uid);
+      e2eeKeysRef.current = keys;
       setE2eeKeys(keys);
       const fp = await getDeviceFingerprint();
       const platform = isNativeAndroid()
@@ -151,41 +222,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         p_e2ee_fingerprint: keys.fingerprint,
       });
 
-      const devId = (dev as { id?: string } | null)?.id ?? null;
-      if (devId) {
-        setDeviceId(devId);
-        const nowIso = new Date().toISOString();
+      const devRec = dev as {
+        id?: string;
+        link_status?: 'active' | 'pending_approval' | 'revoked';
+        is_primary?: boolean;
+        revoked_at?: string | null;
+      } | null;
+      const devId = devRec?.id ?? null;
 
-        // Check if Primary Device approved a link session with an ECDH-encrypted recent history key bundle for this device
-        void supabase
-          .from('device_link_sessions')
-          .select('id, encrypted_key_sync_bundle')
-          .eq('user_id', uid)
-          .eq('requesting_device_id', devId)
-          .eq('status', 'approved')
-          .not('encrypted_key_sync_bundle', 'is', null)
-          .order('updated_at', { ascending: false })
-          .limit(3)
-          .then(async ({ data: bundles }) => {
-            if (!bundles?.length) return;
-            const { decryptEncryptedHistoryKeyBundle, rememberMessageCek } = await import('../lib/e2ee');
-            for (const row of bundles) {
-              const dec = await decryptEncryptedHistoryKeyBundle(
-                keys.privateKey,
-                devId,
-                row.encrypted_key_sync_bundle as never,
-              );
-              if (dec) {
-                for (const [mid, cek] of Object.entries(dec)) {
-                  await rememberMessageCek(uid, mid, cek);
-                }
-                await supabase
-                  .from('device_link_sessions')
-                  .update({ status: 'completed', updated_at: new Date().toISOString() })
-                  .eq('id', row.id);
-              }
-            }
-          });
+      if (devId) {
+        deviceIdRef.current = devId;
+        setDeviceId(devId);
+        const resolvedStatus: 'active' | 'pending_approval' | 'revoked' =
+          devRec?.revoked_at || devRec?.link_status === 'revoked'
+            ? 'revoked'
+            : devRec?.link_status === 'pending_approval'
+              ? 'pending_approval'
+              : 'active';
+        setDeviceLinkStatus(resolvedStatus);
+        setIsPrimaryDevice(Boolean(devRec?.is_primary) && resolvedStatus === 'active');
+
+        await bindDeviceIdToActiveKey(uid, devId, fp);
+        // Reload hydrated keyring so historicalKeys carries the bound deviceId
+        const boundKeys = await getOrCreateDeviceIdentity(uid);
+        e2eeKeysRef.current = boundKeys;
+        setE2eeKeys(boundKeys);
+
+        // Consume any ECDH-encrypted history key bundles delivered by Primary Device before marking ready
+        await consumeApprovedKeyBundles(uid, devId, boundKeys);
+        setE2eeReady(true);
+        setKeySyncVersion((v) => v + 1);
+
+        const nowIso = new Date().toISOString();
 
         // Deduplicate user_sessions per browser tab/login instead of inserting a new row on every token refresh
         if (sessionRowIdRef.current && syncedUidRef.current === uid) {
@@ -244,7 +312,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               p_fcm_token: fcmToken,
               p_platform: 'android',
               p_device_name: deviceName,
-              p_app_version: '4.0.0',
+              p_app_version: '4.0.1',
             });
           },
           (deepLinkPath) => {
@@ -254,11 +322,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
           },
         );
+      } else {
+        setE2eeReady(true);
       }
     } catch {
       // Non-blocking in constrained environments
+      setE2eeReady(true);
     }
-  }, []);
+  }, [consumeApprovedKeyBundles]);
+
+  const reloadE2eeIdentity = useCallback(async () => {
+    if (!user?.id) return;
+    await syncDeviceAndKeys(user.id);
+  }, [user?.id, syncDeviceAndKeys]);
 
   const fetchProfile = useCallback(async (uid: string) => {
     const { data } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle();
@@ -326,7 +402,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           p_fcm_token: pending.refreshedFcmToken,
           p_platform: 'android',
           p_device_name: 'ZUNIVO Android Device',
-          p_app_version: '4.0.0',
+          p_app_version: '4.0.1',
         });
       }
       if (pending.declinedCallId) {
@@ -368,7 +444,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!uid) {
       setProfile(null);
       setDeviceId(null);
+      setDeviceLinkStatus(null);
+      setIsPrimaryDevice(false);
       setE2eeKeys(null);
+      setE2eeReady(false);
+      deviceIdRef.current = null;
+      e2eeKeysRef.current = null;
       syncedUidRef.current = null;
       sessionRowIdRef.current = null;
       try {
@@ -385,10 +466,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await Promise.all([fetchProfile(uid), syncDeviceAndKeys(uid)]);
     })();
 
+    // Realtime listener: reacts instantaneously when Primary Device approves linking + delivers ECDH key bundle,
+    // OR when Primary Device remotely revokes this device.
+    const ch = supabase
+      .channel(`auth-device-sync:${uid}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'device_link_sessions', filter: `user_id=eq.${uid}` },
+        async (payload) => {
+          const row = payload.new as {
+            status?: string;
+            requesting_device_id?: string | null;
+            encrypted_key_sync_bundle?: unknown;
+          };
+          const myDevId = deviceIdRef.current;
+          const myKeys = e2eeKeysRef.current;
+          if (!myDevId || !myKeys) return;
+          if (row.requesting_device_id === myDevId && row.status === 'approved') {
+            setDeviceLinkStatus('active');
+            await consumeApprovedKeyBundles(uid, myDevId, myKeys);
+            setKeySyncVersion((v) => v + 1);
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'user_devices', filter: `user_id=eq.${uid}` },
+        (payload) => {
+          const row = payload.new as {
+            id?: string;
+            link_status?: 'active' | 'pending_approval' | 'revoked';
+            is_primary?: boolean;
+            revoked_at?: string | null;
+          };
+          if (!row.id || row.id !== deviceIdRef.current) return;
+          if (row.revoked_at || row.link_status === 'revoked') {
+            setDeviceLinkStatus('revoked');
+            setIsPrimaryDevice(false);
+            // Enforce remote revocation immediately on this device
+            void supabase.auth.signOut({ scope: 'local' });
+          } else if (row.link_status === 'active') {
+            setDeviceLinkStatus('active');
+            setIsPrimaryDevice(Boolean(row.is_primary));
+            setKeySyncVersion((v) => v + 1);
+          }
+        },
+      )
+      .subscribe();
+
     return () => {
       cancelled = true;
+      supabase.removeChannel(ch);
     };
-  }, [user?.id, fetchProfile, syncDeviceAndKeys]);
+  }, [user?.id, fetchProfile, syncDeviceAndKeys, consumeApprovedKeyBundles]);
 
   const signOutCurrent = async () => {
     const nowIso = new Date().toISOString();
@@ -420,6 +550,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     sessionRowIdRef.current = null;
     syncedUidRef.current = null;
+    // IMPORTANT: NEVER delete local E2EE keys, Android Keystore vault, or device_fingerprint on normal logout!
+    // Re-logging in on this device preserves its identity key so historical messages remain readable.
     try {
       sessionStorage.removeItem(SESSION_ROW_KEY);
       localStorage.removeItem('zunivo_v3_last_route');
@@ -432,6 +564,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOutAllDevices = async () => {
     const nowIso = new Date().toISOString();
     if (user?.id) {
+      // Revoke all active sessions AND all *other* linked devices while preserving this primary device's
+      // key identity so re-logging in on this device keeps historical E2EE messages readable.
+      const revokeOtherDevices = deviceId
+        ? supabase
+            .from('user_devices')
+            .update({ revoked_at: nowIso, link_status: 'revoked', is_trusted: false, fcm_token: null })
+            .eq('user_id', user.id)
+            .neq('id', deviceId)
+        : Promise.resolve();
+
       await Promise.all([
         supabase.rpc('unregister_push_token', { p_device_fingerprint: '' }),
         supabase
@@ -439,10 +581,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .update({ is_current: false, revoked_at: nowIso })
           .eq('user_id', user.id)
           .is('revoked_at', null),
-        supabase
-          .from('user_devices')
-          .update({ revoked_at: nowIso })
-          .eq('user_id', user.id),
+        revokeOtherDevices,
         supabase
           .from('profiles')
           .update({ is_online: false, last_seen_at: nowIso })
@@ -466,10 +605,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         profile,
         deviceId,
+        deviceLinkStatus,
+        isPrimaryDevice,
         e2eeKeys,
+        e2eeReady,
+        keySyncVersion,
         loading,
         isOnline,
         refreshProfile,
+        reloadE2eeIdentity,
         signOutCurrent,
         signOutAllDevices,
       }}

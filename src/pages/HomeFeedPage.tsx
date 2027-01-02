@@ -289,7 +289,7 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
             />
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="z-pill info">ZUNIVO v4.0.0</span>
+                <span className="z-pill info">ZUNIVO v4.0.1</span>
                 <span style={{ fontSize: 'var(--text-xs)', color: '#94a3b8' }}>Global Social Communication Super App</span>
               </div>
               <h2 className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>

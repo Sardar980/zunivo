@@ -196,12 +196,65 @@ export async function stopAndroidCallService(): Promise<void> {
   }
 }
 
+export async function saveNativeSecureValue(key: string, value: string): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ZunivoNative.saveSecureValue({ key, value });
+    return Boolean(res?.saved);
+  } catch {
+    return false;
+  }
+}
+
+export async function getNativeSecureValue(key: string): Promise<string | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    const res = await ZunivoNative.getSecureValue({ key });
+    return typeof res?.value === 'string' && res.value.length > 0 ? res.value : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getDeviceFingerprint(): Promise<string> {
   const key = 'zunivo_device_fp';
-  const existing = localStorage.getItem(key);
-  if (existing) return existing;
+  // 1. On native Android, prefer the hardware-backed Android Keystore vault so WebView cache/storage clears never rotate the device fingerprint
+  if (isNativeAndroid()) {
+    const nativeFp = await getNativeSecureValue(key);
+    if (nativeFp) {
+      try {
+        localStorage.setItem(key, nativeFp);
+      } catch {
+        // ignore storage quota errors
+      }
+      return nativeFp;
+    }
+  }
+
+  // 2. Check browser/WebView localStorage
+  let existing: string | null = null;
+  try {
+    existing = localStorage.getItem(key);
+  } catch {
+    existing = null;
+  }
+  if (existing) {
+    if (isNativeAndroid()) {
+      void saveNativeSecureValue(key, existing);
+    }
+    return existing;
+  }
+
+  // 3. First-time generation: persist to BOTH localStorage and Android Keystore
   const generated = `znv-${Capacitor.getPlatform()}-${crypto.randomUUID().slice(0, 12)}`;
-  localStorage.setItem(key, generated);
+  try {
+    localStorage.setItem(key, generated);
+  } catch {
+    // ignore storage quota errors
+  }
+  if (isNativeAndroid()) {
+    void saveNativeSecureValue(key, generated);
+  }
   return generated;
 }
 

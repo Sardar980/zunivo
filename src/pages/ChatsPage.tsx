@@ -86,11 +86,14 @@ import {
   computeSafetyNumber,
   decryptMessageMultiDevice,
   decryptMessageText,
-  deriveSharedAesKey,
+  decryptWithRawAesKeyB64,
+  deriveSharedAesKeyWithRaw,
   encryptChatBackup,
   encryptMessageMultiDevice,
   loadRememberedMessageCeks,
+  loadRememberedV1ConversationKeys,
   rememberMessageCek,
+  rememberV1ConversationKey,
   type AuthorizedTargetDevice,
   type E2eeV2Metadata,
 } from '../lib/e2ee';
@@ -117,6 +120,22 @@ interface LatestPreviewInfo {
   senderId: string;
 }
 
+const E2EE_RECOVERY_LABELS = {
+  RECOVERING: 'Recovering message encryption keys…',
+  AWAITING_APPROVAL: 'Waiting for approval from your trusted device',
+  UNAVAILABLE: 'Recovery unavailable — original key not found',
+} as const;
+
+function isPlaceholderDecryptedText(val: string | undefined | null): boolean {
+  if (!val) return true;
+  return (
+    val.startsWith('[Encrypted') ||
+    val === E2EE_RECOVERY_LABELS.RECOVERING ||
+    val === E2EE_RECOVERY_LABELS.AWAITING_APPROVAL ||
+    val === E2EE_RECOVERY_LABELS.UNAVAILABLE
+  );
+}
+
 function getBubbleRadius(style: BubbleStyle, isMine: boolean): string {
   switch (style) {
     case 'classic':
@@ -131,7 +150,7 @@ function getBubbleRadius(style: BubbleStyle, isMine: boolean): string {
 }
 
 export const ChatsPage: React.FC = () => {
-  const { user, profile, e2eeKeys, deviceId } = useAuth();
+  const { user, profile, e2eeKeys, deviceId, deviceLinkStatus, e2eeReady, keySyncVersion } = useAuth();
   const { startDirectCall, startGroupCall } = useCall();
   const { resolved, appearance } = useTheme();
   const [composerEmojiOpen, setComposerEmojiOpen] = useState(false);
@@ -442,7 +461,7 @@ export const ChatsPage: React.FC = () => {
     return () => window.clearInterval(interval);
   }, [user?.id]);
 
-  // Fetch ALL active authorized E2EE devices across all participants in a conversation (Android + Laptop + Web)
+  // Fetch ALL active authorized E2EE devices across all participants in a conversation (used for encrypting NEW outgoing messages)
   const fetchAuthorizedDevices = useCallback(
     async (convId: string, forceRefresh = false): Promise<AuthorizedTargetDevice[]> => {
       if (!convId || !user?.id) return [];
@@ -468,6 +487,7 @@ export const ChatsPage: React.FC = () => {
           deviceId: d.device_id,
           userId: d.user_id,
           publicJwk: d.e2ee_identity_pub_jwk as JsonWebKey,
+          status: 'active',
         }));
       authorizedDevicesCacheRef.current[convId] = { fetchedAt: Date.now(), devices: mapped };
       return mapped;
@@ -475,38 +495,90 @@ export const ChatsPage: React.FC = () => {
     [user?.id],
   );
 
-  // Decrypt a single E2EE message supporting Multi-Device E2EE v2 envelopes + ECDH history sync + legacy v1 fallback
+  // Fetch BOTH active AND historical/superseded public keys of conversation participants (used ONLY for decrypting historical messages)
+  const fetchKeyDirectory = useCallback(
+    async (convId: string): Promise<AuthorizedTargetDevice[]> => {
+      if (!convId || !user?.id) return [];
+      const { data, error } = await supabase.rpc('get_conversation_key_directory', {
+        p_conversation_id: convId,
+      });
+      if (error || !Array.isArray(data)) {
+        return fetchAuthorizedDevices(convId);
+      }
+      return (
+        data as Array<{
+          device_id: string | null;
+          user_id: string;
+          e2ee_identity_pub_jwk: JsonWebKey | null;
+          status?: 'active' | 'superseded' | 'revoked';
+        }>
+      )
+        .filter((d) => Boolean(d.e2ee_identity_pub_jwk?.x && d.e2ee_identity_pub_jwk?.y))
+        .map((d) => ({
+          deviceId: d.device_id ?? '',
+          userId: d.user_id,
+          publicJwk: d.e2ee_identity_pub_jwk as JsonWebKey,
+          status: d.status ?? 'active',
+        }));
+    },
+    [user?.id, fetchAuthorizedDevices],
+  );
+
+  // Decrypt a single E2EE message supporting Multi-Device E2EE v2 envelopes, full local historical Keyring,
+  // ECDH-synced v2 CEKs + v1 conversation keys, and historical public key directory lookup.
   const decryptSingleE2eeMessage = useCallback(
     async (
       m: Message,
       convId: string,
-      authorizedDevices: AuthorizedTargetDevice[],
+      keyDirectory: AuthorizedTargetDevice[],
       rememberedCeks: Record<string, string>,
+      rememberedV1ConvKeys: Record<string, string>,
     ): Promise<string | null> => {
-      if (!m.is_e2ee || !m.ciphertext || !m.iv || !e2eeKeys || !user?.id) return null;
+      if (!m.is_e2ee || !m.ciphertext || !m.iv || !user?.id) return null;
+      if (!e2eeKeys || !e2eeReady) {
+        return E2EE_RECOVERY_LABELS.RECOVERING;
+      }
 
-      // 1. Multi-Device E2EE v2 envelope path
+      const localKeyring = e2eeKeys.historicalKeys?.length
+        ? e2eeKeys.historicalKeys
+        : [{ deviceId, privateKey: e2eeKeys.privateKey, keyId: e2eeKeys.keyId ?? 'active' }];
+
+      // 1. Multi-Device E2EE v2 envelope path (tries active key + ALL historical/restored local keys + synced CEKs)
       const meta = (m.metadata ?? {}) as { e2ee_v2?: E2eeV2Metadata };
-      if (meta.e2ee_v2 && meta.e2ee_v2.v === 2 && deviceId) {
+      if (meta.e2ee_v2 && meta.e2ee_v2.v === 2) {
         const res = await decryptMessageMultiDevice({
           ciphertextB64: m.ciphertext,
           ivB64: m.iv,
           conversationId: convId,
-          myDeviceId: deviceId,
+          myDeviceId: deviceId ?? '',
           myPrivateKey: e2eeKeys.privateKey,
           e2eeV2: meta.e2ee_v2,
           syncedCekB64: rememberedCeks[m.id] ?? null,
+          historicalKeys: localKeyring,
         });
         if (res.ok) {
           void rememberMessageCek(user.id, m.id, res.rawCekB64);
           return res.plaintext;
         }
-        return res.reason === 'device_not_in_envelope'
-          ? '[Encrypted before this device was linked — readable on the original device]'
-          : '[Encrypted with an unavailable device key]';
+        return deviceLinkStatus === 'pending_approval'
+          ? E2EE_RECOVERY_LABELS.AWAITING_APPROVAL
+          : E2EE_RECOVERY_LABELS.UNAVAILABLE;
       }
 
-      // 2. Legacy v1 fallback: try sender's ephemeral_pub_jwk first, then every authorized peer device key
+      // 2. Legacy v1 synced conversation keys (ECDH-transferred from Primary Device or restored from Key Backup)
+      const convV1Entries = Object.entries(rememberedV1ConvKeys).filter(
+        ([tag]) => tag.startsWith(`${convId}:`),
+      );
+      for (const [, rawAesKeyB64] of convV1Entries) {
+        try {
+          return await decryptWithRawAesKeyB64(m.ciphertext, m.iv, rawAesKeyB64);
+        } catch {
+          // Try next synced v1 conversation key
+        }
+      }
+
+      // 3. Legacy v1 fallback: try sender's ephemeral_pub_jwk, exact sender_device_id key, AND all active+historical peer keys
+      //    against EVERY key in our local Device Keyring (active + restored historical keys)!
       const candidateKeys: JsonWebKey[] = [];
       const seenThumbprints = new Set<string>();
       const addCandidate = (jwk: JsonWebKey | null | undefined) => {
@@ -519,27 +591,42 @@ export const ChatsPage: React.FC = () => {
       };
 
       addCandidate((m as unknown as { ephemeral_pub_jwk?: JsonWebKey | null }).ephemeral_pub_jwk);
-      for (const dev of authorizedDevices) {
+      if (m.sender_device_id) {
+        const exactSenderDev = keyDirectory.find((d) => d.deviceId === m.sender_device_id);
+        addCandidate(exactSenderDev?.publicJwk);
+      }
+      for (const dev of keyDirectory) {
         if (dev.userId !== user.id) addCandidate(dev.publicJwk);
       }
 
-      for (const peerJwk of candidateKeys) {
-        try {
-          const cacheKey = `${convId}:${peerJwk.x}:${peerJwk.y}`;
-          let aesKey = sharedKeyCacheRef.current[cacheKey];
-          if (!aesKey) {
-            aesKey = await deriveSharedAesKey(e2eeKeys.privateKey, peerJwk, convId);
-            sharedKeyCacheRef.current[cacheKey] = aesKey;
+      for (const localEntry of localKeyring) {
+        for (const peerJwk of candidateKeys) {
+          try {
+            const cacheKey = `${convId}:${localEntry.keyId}:${peerJwk.x}:${peerJwk.y}`;
+            let aesKey = sharedKeyCacheRef.current[cacheKey];
+            let rawKeyB64: string | null = null;
+            if (!aesKey) {
+              const derived = await deriveSharedAesKeyWithRaw(localEntry.privateKey, peerJwk, convId);
+              aesKey = derived.aesKey;
+              rawKeyB64 = derived.rawKeyB64;
+              sharedKeyCacheRef.current[cacheKey] = aesKey;
+            }
+            const plain = await decryptMessageText(m.ciphertext, m.iv, aesKey);
+            if (rawKeyB64) {
+              void rememberV1ConversationKey(user.id, convId, peerJwk, rawKeyB64);
+            }
+            return plain;
+          } catch {
+            // Try next local keyring entry / peer public key
           }
-          return await decryptMessageText(m.ciphertext, m.iv, aesKey);
-        } catch {
-          // Try next authorized device key
         }
       }
 
-      return '[Encrypted with a previous device key]';
+      return deviceLinkStatus === 'pending_approval'
+        ? E2EE_RECOVERY_LABELS.AWAITING_APPROVAL
+        : E2EE_RECOVERY_LABELS.UNAVAILABLE;
     },
-    [deviceId, e2eeKeys, user?.id],
+    [deviceId, deviceLinkStatus, e2eeKeys, e2eeReady, user?.id],
   );
 
   /**
@@ -608,10 +695,16 @@ export const ChatsPage: React.FC = () => {
         }));
       }
 
-      // Decrypt E2EE messages incrementally across ALL authorized devices (v2 envelopes + ECDH history sync + v1 fallback)
+      // Decrypt E2EE messages incrementally across ALL active + historical keys (v2 envelopes + ECDH history sync + v1 fallback)
       const convObj = activeConvRef.current;
-      const authorizedDevices = await fetchAuthorizedDevices(convId);
-      const peerDevice = authorizedDevices.find((d) => d.userId !== user.id);
+      const [keyDirectory, rememberedCeks, rememberedV1ConvKeys] = await Promise.all([
+        fetchKeyDirectory(convId),
+        loadRememberedMessageCeks(user.id),
+        loadRememberedV1ConversationKeys(user.id),
+      ]);
+      const peerDevice =
+        keyDirectory.find((d) => d.userId !== user.id && d.status === 'active') ??
+        keyDirectory.find((d) => d.userId !== user.id);
       if (e2eeKeys && peerDevice?.publicJwk) {
         computeSafetyNumber(e2eeKeys.publicJwk, peerDevice.publicJwk).then(setSafetyNumber);
       } else if (e2eeKeys) {
@@ -620,7 +713,6 @@ export const ChatsPage: React.FC = () => {
 
       if (e2eeKeys) {
         const existingDec = { ...getCachedDecryptedMap(convId) };
-        const rememberedCeks = await loadRememberedMessageCeks(user.id);
         let changed = false;
         for (const m of serverList) {
           const prevVal = existingDec[m.id];
@@ -628,9 +720,15 @@ export const ChatsPage: React.FC = () => {
             m.is_e2ee &&
             m.ciphertext &&
             m.iv &&
-            (!prevVal || prevVal.startsWith('[Encrypted'));
+            isPlaceholderDecryptedText(prevVal);
           if (needsDecrypt) {
-            const plain = await decryptSingleE2eeMessage(m, convId, authorizedDevices, rememberedCeks);
+            const plain = await decryptSingleE2eeMessage(
+              m,
+              convId,
+              keyDirectory,
+              rememberedCeks,
+              rememberedV1ConvKeys,
+            );
             if (plain && plain !== prevVal) {
               existingDec[m.id] = plain;
               changed = true;
@@ -700,7 +798,7 @@ export const ChatsPage: React.FC = () => {
         scrollToBottom('auto');
       }
     },
-    [user?.id, profile?.read_receipts_enabled, fetchAuthorizedDevices, decryptSingleE2eeMessage, e2eeKeys, scrollToBottom],
+    [user?.id, profile?.read_receipts_enabled, fetchKeyDirectory, decryptSingleE2eeMessage, e2eeKeys, scrollToBottom],
   );
 
   // Hydrate instantly from cache on conversation switch, then sync quietly in background
@@ -739,6 +837,13 @@ export const ChatsPage: React.FC = () => {
     }
   }, [activeConvId, user?.id, fetchMessagesForConversation]);
 
+  // Automatic silent re-decryption when E2EE initializes, Primary Device approves & delivers ECDH key bundle,
+  // or user restores an Encrypted Key Recovery Backup (zero skeleton flicker!)
+  useEffect(() => {
+    if (!activeConvId || !user?.id || !e2eeReady) return;
+    void fetchMessagesForConversation(activeConvId, { silent: true });
+  }, [activeConvId, user?.id, e2eeReady, keySyncVersion, fetchMessagesForConversation]);
+
   // Silent resume sync when Android/browser app returns from background
   useEffect(() => {
     const onResume = () => {
@@ -763,13 +868,14 @@ export const ChatsPage: React.FC = () => {
           const row = payload.new as unknown as Message;
           if (!row?.id || (row.deleted_for_users ?? []).includes(user.id)) return;
 
-          // Decrypt E2EE single incoming message on the fly (Multi-Device v2 + v1 fallback)
+          // Decrypt E2EE single incoming message on the fly (Multi-Device v2 + historical keyring + v1 fallback)
           if (row.is_e2ee && row.ciphertext && row.iv) {
-            const [authDevs, rememberedCeks] = await Promise.all([
-              fetchAuthorizedDevices(activeConvId),
+            const [keyDir, rememberedCeks, rememberedV1] = await Promise.all([
+              fetchKeyDirectory(activeConvId),
               loadRememberedMessageCeks(user.id),
+              loadRememberedV1ConversationKeys(user.id),
             ]);
-            const plain = await decryptSingleE2eeMessage(row, activeConvId, authDevs, rememberedCeks);
+            const plain = await decryptSingleE2eeMessage(row, activeConvId, keyDir, rememberedCeks, rememberedV1);
             if (plain) {
               setDecryptedMap((prev) => {
                 const next = { ...prev, [row.id]: plain };
@@ -850,7 +956,7 @@ export const ChatsPage: React.FC = () => {
       chatChannelRef.current = null;
       supabase.removeChannel(ch);
     };
-  }, [activeConvId, user?.id, profile?.display_name, profile?.read_receipts_enabled, fetchAuthorizedDevices, decryptSingleE2eeMessage, fetchMessagesForConversation, scrollToBottom]);
+  }, [activeConvId, user?.id, profile?.display_name, profile?.read_receipts_enabled, fetchKeyDirectory, decryptSingleE2eeMessage, fetchMessagesForConversation, scrollToBottom]);
 
   // Reuse subscribed channel ref for typing indicators (throttled to 1.5s)
   const broadcastTyping = useCallback(() => {
@@ -883,10 +989,19 @@ export const ChatsPage: React.FC = () => {
     (m: Message): string => {
       if (m.deleted_for_everyone_at) return 'This message was deleted';
       if (m._plainPreview) return m._plainPreview;
-      if (m.is_e2ee) return decryptedMap[m.id] ?? '[Encrypted message]';
+      if (m.is_e2ee) {
+        return (
+          decryptedMap[m.id] ??
+          (!e2eeReady
+            ? E2EE_RECOVERY_LABELS.RECOVERING
+            : deviceLinkStatus === 'pending_approval'
+              ? E2EE_RECOVERY_LABELS.AWAITING_APPROVAL
+              : E2EE_RECOVERY_LABELS.UNAVAILABLE)
+        );
+      }
       return m.body ?? '';
     },
-    [decryptedMap],
+    [decryptedMap, deviceLinkStatus, e2eeReady],
   );
 
   // Optimistic message sender with zero flicker, Multi-Device E2EE v2 envelopes, and inline Retry on failure
@@ -2061,6 +2176,48 @@ export const ChatsPage: React.FC = () => {
                 <button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss"><X size={14} /></button>
               </div>
             )}
+
+            {/* Actionable E2EE Device Approval & Previous-Key Recovery Banner */}
+            {(() => {
+              const unrecoveredCount = messages.filter(
+                (m) => m.is_e2ee && !m.deleted_for_everyone_at && isPlaceholderDecryptedText(decryptedMap[m.id]),
+              ).length;
+              if (!e2eeReady && unrecoveredCount > 0) {
+                return (
+                  <div className="z-alert info" style={{ margin: '6px 8px 0', padding: '8px 12px', fontSize: 'var(--text-xs)' }}>
+                    <KeyRound size={14} />
+                    <span style={{ flex: 1 }}>Recovering message encryption keys…</span>
+                  </div>
+                );
+              }
+              if (deviceLinkStatus === 'pending_approval') {
+                return (
+                  <div className="z-alert warning" style={{ margin: '6px 8px 0', padding: '8px 12px', fontSize: 'var(--text-xs)', flexWrap: 'wrap', gap: 8 }}>
+                    <KeyRound size={14} />
+                    <span style={{ flex: 1, minWidth: 180 }}>
+                      <strong>Waiting for approval from your trusted device.</strong> Approve via QR/pairing code on your Primary Device or restore your Encrypted Key Backup to unlock historical messages.
+                    </span>
+                    <Link to="/settings?tab=devices" className="z-btn z-btn-primary z-btn-sm">
+                      Link / Recover Keys
+                    </Link>
+                  </div>
+                );
+              }
+              if (unrecoveredCount > 0) {
+                return (
+                  <div className="z-alert info" style={{ margin: '6px 8px 0', padding: '8px 12px', fontSize: 'var(--text-xs)', flexWrap: 'wrap', gap: 8 }}>
+                    <KeyRound size={14} />
+                    <span style={{ flex: 1, minWidth: 180 }}>
+                      {unrecoveredCount} older encrypted {unrecoveredCount === 1 ? 'message needs' : 'messages need'} a previous device key. Sync from your trusted Primary Device or restore your Encrypted Key Backup.
+                    </span>
+                    <Link to="/settings?tab=devices" className="z-btn z-btn-secondary z-btn-sm">
+                      Encryption Recovery
+                    </Link>
+                  </div>
+                );
+              }
+              return null;
+            })()}
 
             {/* In-chat Search */}
             <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', gap: 8, background: 'var(--bg-surface)' }}>

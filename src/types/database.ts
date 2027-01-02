@@ -239,12 +239,46 @@ export interface UserDeviceRecord {
   link_status: 'active' | 'pending_approval' | 'revoked';
   e2ee_identity_pub_jwk: JsonWebKey | null;
   e2ee_key_fingerprint: string | null;
+  key_id?: string | null;
+  key_version?: number;
   is_trusted: boolean;
   approved_by_device_id: string | null;
   approved_at: string | null;
   last_active_at: string;
   revoked_at: string | null;
   created_at: string;
+}
+
+export interface UserDeviceKeyHistoryRecord {
+  id: string;
+  user_id: string;
+  device_id: string | null;
+  device_fingerprint: string | null;
+  key_version: number;
+  key_id: string;
+  public_jwk: JsonWebKey;
+  key_fingerprint: string | null;
+  status: 'active' | 'superseded' | 'revoked';
+  created_at: string;
+  superseded_at: string | null;
+}
+
+export interface UserKeyBackupRecord {
+  id: string;
+  user_id: string;
+  backup_version: number;
+  kdf_algorithm: 'PBKDF2-SHA-256';
+  kdf_iterations: number;
+  salt_b64: string;
+  iv_b64: string;
+  ciphertext_b64: string;
+  integrity_mac_b64: string;
+  key_count: number;
+  cek_count: number;
+  key_fingerprints: string[];
+  created_by_device_id: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface DeviceLinkSession {

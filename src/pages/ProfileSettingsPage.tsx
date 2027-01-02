@@ -10,6 +10,7 @@ import {
   HardDrive,
   HelpCircle,
   Image as ImageIcon,
+  KeyRound,
   Laptop,
   Lock,
   LogOut,
@@ -290,8 +291,12 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
 
   const handleRevokeDevice = async (devId: string) => {
     if (!user?.id) return;
-    await supabase.from('user_devices').update({ revoked_at: new Date().toISOString() }).eq('id', devId).eq('user_id', user.id);
-    setStatusMsg('Device revoked from trusted E2EE registry.');
+    const { error } = await supabase.rpc('revoke_linked_device', { p_target_device_id: devId });
+    if (error) {
+      setStatusMsg(`Could not revoke device: ${error.message}`);
+      return;
+    }
+    setStatusMsg('Device revoked from trusted E2EE registry, sessions & push notifications.');
     loadAccountMeta();
   };
 
@@ -847,10 +852,10 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
           <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Laptop size={16} /> Trusted Devices, Linked Accounts &amp; Active Sessions ({activeSessions.length})
+                <Laptop size={16} /> Linked Devices, Encryption Recovery &amp; Sessions ({activeSessions.length})
               </h3>
               <button type="button" className="z-btn z-btn-primary z-btn-sm" onClick={() => setTab('devices')}>
-                <Laptop size={13} /> Open Linked Devices &amp; QR Pairing
+                <KeyRound size={13} /> Linked Devices &amp; Encryption Recovery
               </button>
             </div>
             {identities.length > 0 && (
@@ -1113,7 +1118,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
           <BrandMark variant="vertical" size={64} showTagline />
           <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong>Brand &amp; Creator Information</strong>
-            <div>Product: ZUNIVO — Global Social Communication Super App (Version 4.0.0)</div>
+            <div>Product: ZUNIVO — Global Social Communication Super App (Version 4.0.1)</div>
             <div>Tagline: One World. Every Connection.</div>
             <div>Creator &amp; Owner: DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS</div>
             <div>Android Package ID: <span className="font-mono">com.mobeendigitalsolutions.zunivo</span></div>
