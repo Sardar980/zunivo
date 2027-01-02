@@ -132,31 +132,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : window.innerWidth >= 640
             ? 'tablet_web'
             : 'web';
+      const ua = navigator.userAgent || '';
       const deviceName = isNativeAndroid()
         ? 'ZUNIVO Android Device'
-        : `${navigator.platform || 'Web'} Browser`;
+        : /Macintosh|Mac OS/i.test(ua)
+          ? 'Mac Browser'
+          : /Windows/i.test(ua)
+            ? 'Windows Browser'
+            : /Linux/i.test(ua)
+              ? 'Linux Browser'
+              : `${navigator.platform || 'Web'} Browser`;
 
-      const { data: dev } = await supabase
-        .from('user_devices')
-        .upsert(
-          {
-            user_id: uid,
-            device_fingerprint: fp,
-            device_name: deviceName,
-            platform,
-            e2ee_identity_pub_jwk: keys.publicJwk,
-            e2ee_key_fingerprint: keys.fingerprint,
-            last_active_at: new Date().toISOString(),
-            revoked_at: null,
-          },
-          { onConflict: 'user_id,device_fingerprint' },
-        )
-        .select('id')
-        .maybeSingle();
+      const { data: dev } = await supabase.rpc('register_current_device', {
+        p_device_fingerprint: fp,
+        p_device_name: deviceName,
+        p_platform: platform,
+        p_e2ee_pub_jwk: keys.publicJwk,
+        p_e2ee_fingerprint: keys.fingerprint,
+      });
 
-      if (dev?.id) {
-        setDeviceId(dev.id);
+      const devId = (dev as { id?: string } | null)?.id ?? null;
+      if (devId) {
+        setDeviceId(devId);
         const nowIso = new Date().toISOString();
+
+        // Check if Primary Device approved a link session with an ECDH-encrypted recent history key bundle for this device
+        void supabase
+          .from('device_link_sessions')
+          .select('id, encrypted_key_sync_bundle')
+          .eq('user_id', uid)
+          .eq('requesting_device_id', devId)
+          .eq('status', 'approved')
+          .not('encrypted_key_sync_bundle', 'is', null)
+          .order('updated_at', { ascending: false })
+          .limit(3)
+          .then(async ({ data: bundles }) => {
+            if (!bundles?.length) return;
+            const { decryptEncryptedHistoryKeyBundle, rememberMessageCek } = await import('../lib/e2ee');
+            for (const row of bundles) {
+              const dec = await decryptEncryptedHistoryKeyBundle(
+                keys.privateKey,
+                devId,
+                row.encrypted_key_sync_bundle as never,
+              );
+              if (dec) {
+                for (const [mid, cek] of Object.entries(dec)) {
+                  await rememberMessageCek(uid, mid, cek);
+                }
+                await supabase
+                  .from('device_link_sessions')
+                  .update({ status: 'completed', updated_at: new Date().toISOString() })
+                  .eq('id', row.id);
+              }
+            }
+          });
 
         // Deduplicate user_sessions per browser tab/login instead of inserting a new row on every token refresh
         if (sessionRowIdRef.current && syncedUidRef.current === uid) {
@@ -170,7 +199,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             .from('user_sessions')
             .select('id')
             .eq('user_id', uid)
-            .eq('device_id', dev.id)
+            .eq('device_id', devId)
             .is('revoked_at', null)
             .order('last_seen_at', { ascending: false })
             .limit(1)
@@ -182,7 +211,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             await supabase
               .from('user_sessions')
               .update({
-                user_agent: (navigator.userAgent || '').slice(0, 240),
+                user_agent: ua.slice(0, 240),
                 is_current: true,
                 last_seen_at: nowIso,
               })
@@ -193,8 +222,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               .from('user_sessions')
               .insert({
                 user_id: uid,
-                device_id: dev.id,
-                user_agent: (navigator.userAgent || '').slice(0, 240),
+                device_id: devId,
+                user_agent: ua.slice(0, 240),
                 is_current: true,
                 last_seen_at: nowIso,
               })
@@ -215,7 +244,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               p_fcm_token: fcmToken,
               p_platform: 'android',
               p_device_name: deviceName,
-              p_app_version: '3.0.0',
+              p_app_version: '3.1.0',
             });
           },
           (deepLinkPath) => {
@@ -297,7 +326,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           p_fcm_token: pending.refreshedFcmToken,
           p_platform: 'android',
           p_device_name: 'ZUNIVO Android Device',
-          p_app_version: '3.0.0',
+          p_app_version: '3.1.0',
         });
       }
       if (pending.declinedCallId) {

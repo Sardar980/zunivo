@@ -248,23 +248,23 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
               <Link to="/chats" className="z-btn z-btn-primary z-btn-sm">
                 <MessageCircle size={14} /> Private Chats
               </Link>
-              <Link to="/stories" className="z-btn z-btn-secondary z-btn-sm">
-                <Sparkles size={14} /> Status
+              <Link to="/meetings" className="z-btn z-btn-secondary z-btn-sm">
+                <PhoneCall size={14} /> Meeting Rooms
               </Link>
               <Link to="/channels" className="z-btn z-btn-secondary z-btn-sm">
                 <Share2 size={14} /> Channels
               </Link>
-              <Link to="/calls" className="z-btn z-btn-secondary z-btn-sm">
-                <PhoneCall size={14} /> Calls &amp; Meetings
+              <Link to="/communities" className="z-btn z-btn-secondary z-btn-sm">
+                <UserPlus size={14} /> Communities
+              </Link>
+              <Link to="/devices" className="z-btn z-btn-secondary z-btn-sm">
+                <Sparkles size={14} /> Linked Devices
               </Link>
               <Link to="/ecosystem" className="z-btn z-btn-secondary z-btn-sm">
                 <Compass size={14} /> Hub &amp; Vault
               </Link>
-              <Link to="/friends" className="z-btn z-btn-secondary z-btn-sm">
-                <UserPlus size={14} /> Friends
-              </Link>
               <Link to="/blocked" className="z-btn z-btn-secondary z-btn-sm">
-                <ShieldOff size={14} /> Blocked &amp; Blacklist
+                <ShieldOff size={14} /> Privacy &amp; Blocklist
               </Link>
             </div>
           </div>
@@ -289,14 +289,14 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
             />
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="z-pill info">ZUNIVO v3.0.0</span>
+                <span className="z-pill info">ZUNIVO v3.1.0</span>
                 <span style={{ fontSize: 'var(--text-xs)', color: '#94a3b8' }}>Global Social Communication Super App</span>
               </div>
               <h2 className="font-display" style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>
                 One World. Every Connection.
               </h2>
               <p style={{ fontSize: 'var(--text-sm)', color: '#cbd5e1', maxWidth: 640 }}>
-                Direct one-tap voice &amp; full-screen HD video calls, WebCrypto E2EE messaging, group calls, Sound &amp; Ringtone Studio, 24-hour Stories, Clips, Communities, custom wallpapers, and the Universal Share Studio.
+                Multi-device E2EE messaging across Android &amp; desktop, direct voice &amp; HD video calls, Meeting Rooms, Broadcast Channels, Communities, 24-hour Status, Digital Vault, and ZUNIVO AI.
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
                 <Link to="/auth" className="z-btn z-btn-primary">Create Account / Sign In</Link>
@@ -310,6 +310,32 @@ export const HomeFeedPage: React.FC<{ exploreMode?: boolean }> = ({ exploreMode 
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Premium Feature Discovery Grid (Rooms, Channels, Communities, Linked Devices & Vault) */}
+        {!exploreMode && (
+          <div className="z-discover-grid">
+            <Link to="/meetings" className="z-card-elevated z-discover-tile">
+              <span className="z-pill info" style={{ alignSelf: 'flex-start', fontSize: 10 }}>Rooms</span>
+              <strong style={{ fontSize: 'var(--text-sm)' }}>Meeting &amp; Audio Rooms</strong>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>Host links, waiting rooms &amp; controls</span>
+            </Link>
+            <Link to="/channels" className="z-card-elevated z-discover-tile">
+              <span className="z-pill info" style={{ alignSelf: 'flex-start', fontSize: 10 }}>Broadcast</span>
+              <strong style={{ fontSize: 'var(--text-sm)' }}>Channels &amp; Communities</strong>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>Follow creators, topics &amp; events</span>
+            </Link>
+            <Link to="/devices" className="z-card-elevated z-discover-tile">
+              <span className="z-pill success" style={{ alignSelf: 'flex-start', fontSize: 10 }}>E2EE v2</span>
+              <strong style={{ fontSize: 'var(--text-sm)' }}>Linked Devices</strong>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>QR / pairing code &amp; Android ↔ Desktop sync</span>
+            </Link>
+            <Link to="/ecosystem" className="z-card-elevated z-discover-tile">
+              <span className="z-pill warning" style={{ alignSelf: 'flex-start', fontSize: 10 }}>Next-Gen</span>
+              <strong style={{ fontSize: 'var(--text-sm)' }}>Digital Vault &amp; AI Hub</strong>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>Watch/Play Together, Time Capsule &amp; AI</span>
+            </Link>
           </div>
         )}
         <WallpaperPickerModal

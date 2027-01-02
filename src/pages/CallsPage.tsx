@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   CalendarClock,
@@ -47,6 +47,7 @@ export const CallsPage: React.FC<{ initialTab?: CallsSectionTab }> = ({ initialT
   const [history, setHistory] = useState<CallHistoryItem[]>([]);
   const [meetings, setMeetings] = useState<CallRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const hasLoadedOnceRef = useRef(false);
   const [search, setSearch] = useState('');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'missed' | 'group'>('all');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -63,12 +64,18 @@ export const CallsPage: React.FC<{ initialTab?: CallsSectionTab }> = ({ initialT
   const [meetingScheduledAt, setMeetingScheduledAt] = useState('');
   const [creatingMeeting, setCreatingMeeting] = useState(false);
 
-  const loadData = useCallback(async () => {
+  // Keep section tab aligned when navigating directly between /calls and /meetings
+  useEffect(() => {
+    setSectionTab(initialTab);
+  }, [initialTab]);
+
+  const loadData = useCallback(async (opts?: { silent?: boolean }) => {
     if (!user?.id) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const silent = opts?.silent ?? hasLoadedOnceRef.current;
+    if (!silent) setLoading(true);
     const [{ data: hubData }, { data: histData }, { data: roomRows }] = await Promise.all([
       supabase.rpc('get_friends_hub_data'),
       supabase.rpc('get_my_call_history', { p_limit: 35 }),
@@ -85,16 +92,17 @@ export const CallsPage: React.FC<{ initialTab?: CallsSectionTab }> = ({ initialT
     setFriends((hub?.friends ?? []).map((f) => f.profile));
     setHistory((histData ?? []) as CallHistoryItem[]);
     setMeetings((roomRows ?? []) as unknown as CallRecord[]);
+    hasLoadedOnceRef.current = true;
     setLoading(false);
   }, [user?.id]);
 
   useEffect(() => {
-    void loadData();
+    void loadData({ silent: false });
   }, [loadData]);
 
   useEffect(() => {
-    if (callState === 'idle' && user?.id) {
-      void loadData();
+    if (callState === 'idle' && user?.id && hasLoadedOnceRef.current) {
+      void loadData({ silent: true });
     }
   }, [callState, user?.id, loadData]);
 

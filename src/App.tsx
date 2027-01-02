@@ -95,6 +95,14 @@ const AppRoutes: React.FC = () => {
     };
   }, [location.pathname, navigate]);
 
+  // Keep route transitions crisp by resetting content scroll on non-chat route changes
+  useEffect(() => {
+    if (location.pathname.startsWith('/chats')) return;
+    const scroller = document.querySelector('.z-content');
+    if (scroller) scroller.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [location.pathname]);
+
   if (loading) {
     return <SplashScreen />;
   }
@@ -133,6 +141,7 @@ const AppRoutes: React.FC = () => {
         <Route path="/ai" element={<AppShell><AiAssistantPage /></AppShell>} />
         <Route path="/creator" element={<AppShell><CreatorHubPage /></AppShell>} />
         <Route path="/profile" element={<AppShell><ProfileSettingsPage initialTab="profile" /></AppShell>} />
+        <Route path="/devices" element={<AppShell><ProfileSettingsPage initialTab="devices" /></AppShell>} />
         <Route path="/settings" element={<AppShell><ProfileSettingsPage initialTab="settings" /></AppShell>} />
         <Route path="/notifications" element={<AppShell><ProfileSettingsPage initialTab="notifications" /></AppShell>} />
         <Route path="/admin" element={<AppShell><AdminDashboardPage /></AppShell>} />

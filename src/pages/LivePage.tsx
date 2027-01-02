@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Calendar, MessageSquare, Radio, Send, Shield, Users } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -13,47 +13,51 @@ export const LivePage: React.FC = () => {
   const [chatMsgs, setChatMsgs] = useState<Array<{ id: string; content: string; created_at: string; sender?: { username: string } }>>([]);
   const [chatText, setChatText] = useState('');
   const [loading, setLoading] = useState(true);
+  const hasLoadedOnceRef = useRef(false);
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Technology');
   const [visibility, setVisibility] = useState<'public' | 'private' | 'followers'>('public');
   const [scheduledAt, setScheduledAt] = useState('');
 
-  const loadStreams = useCallback(async () => {
-    setLoading(true);
+  const loadStreams = useCallback(async (silent = false) => {
+    if (!silent && !hasLoadedOnceRef.current) setLoading(true);
     const { data } = await supabase.from('live_streams').select('*').order('created_at', { ascending: false }).limit(20);
     const rows = (data ?? []) as unknown as LiveStream[];
     const profMap = await fetchPublicProfilesMap(rows.map((r) => r.host_id));
     setStreams(rows.map((r) => ({ ...r, host: profMap[r.host_id] as unknown as LiveStream['host'] })));
+    hasLoadedOnceRef.current = true;
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    loadStreams();
+    void loadStreams(false);
   }, [loadStreams]);
 
+  const activeStreamId = activeStream?.id ?? null;
+
   useEffect(() => {
-    if (!activeStream) return;
+    if (!activeStreamId) return;
     const loadChat = async () => {
       const { data } = await supabase
         .from('live_chat_messages')
         .select('id, sender_id, content, created_at')
-        .eq('stream_id', activeStream.id)
+        .eq('stream_id', activeStreamId)
         .order('created_at', { ascending: true })
         .limit(100);
       const rows = (data ?? []) as Array<{ id: string; sender_id: string; content: string; created_at: string }>;
       const profMap = await fetchPublicProfilesMap(rows.map((r) => r.sender_id));
       setChatMsgs(rows.map((r) => ({ id: r.id, content: r.content, created_at: r.created_at, sender: profMap[r.sender_id] })));
     };
-    loadChat();
+    void loadChat();
     const ch = supabase
-      .channel(`live-chat:${activeStream.id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'live_chat_messages', filter: `stream_id=eq.${activeStream.id}` }, loadChat)
+      .channel(`live-chat:${activeStreamId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'live_chat_messages', filter: `stream_id=eq.${activeStreamId}` }, loadChat)
       .subscribe();
     return () => {
       supabase.removeChannel(ch);
     };
-  }, [activeStream]);
+  }, [activeStreamId]);
 
   const handleCreateBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();

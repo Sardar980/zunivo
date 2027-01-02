@@ -7,6 +7,7 @@ import {
   Clapperboard,
   Compass,
   Home,
+  Laptop,
   LayoutGrid,
   Megaphone,
   Menu,
@@ -24,6 +25,7 @@ import {
   UserCheck,
   Users,
   Vault,
+  Video,
   X,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
@@ -35,10 +37,13 @@ import { useTheme } from '../contexts/ThemeContext';
 import { getWallpaperSurfaceStyle } from '../lib/wallpapers';
 import { supabase } from '../lib/supabase';
 
+type NavGroup = 'core' | 'rooms' | 'social' | 'tools' | 'account';
+
 interface NavEntry {
   to: string;
   label: string;
   icon: React.ReactNode;
+  group: NavGroup;
   adminOnly?: boolean;
 }
 
@@ -117,24 +122,33 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
   }, [user?.id]);
 
   const navItems: NavEntry[] = [
-    { to: '/', label: 'Home', icon: <Home size={20} /> },
-    { to: '/friends', label: 'Friends', icon: <UserCheck size={20} /> },
-    { to: '/chats', label: 'Chats', icon: <MessageSquare size={20} /> },
-    { to: '/calls', label: 'Calls & Meetings', icon: <PhoneCall size={20} /> },
-    { to: '/stories', label: 'Status & Stories', icon: <CircleDot size={20} /> },
-    { to: '/channels', label: 'Channels', icon: <Megaphone size={20} /> },
-    { to: '/ecosystem', label: 'ZUNIVO Hub & Vault', icon: <Vault size={20} /> },
-    { to: '/clips', label: 'Clips', icon: <Clapperboard size={20} /> },
-    { to: '/communities', label: 'Communities', icon: <Users size={20} /> },
-    { to: '/live', label: 'Live', icon: <Radio size={20} /> },
-    { to: '/explore', label: 'Explore', icon: <Compass size={20} /> },
-    { to: '/share-studio', label: 'Share Studio', icon: <Share2 size={20} /> },
-    { to: '/creator', label: 'Creator Hub', icon: <LayoutGrid size={20} /> },
-    { to: '/ai', label: 'ZUNIVO AI', icon: <Sparkles size={20} /> },
-    { to: '/blocked', label: 'Blocked & Blacklist', icon: <Ban size={20} /> },
-    { to: '/profile', label: 'Profile', icon: <User size={20} /> },
-    { to: '/settings', label: 'Settings', icon: <Settings size={20} /> },
-    { to: '/admin', label: 'Admin Center', icon: <Shield size={20} />, adminOnly: false },
+    { to: '/', label: 'Home', icon: <Home size={20} />, group: 'core' },
+    { to: '/friends', label: 'Friends', icon: <UserCheck size={20} />, group: 'core' },
+    { to: '/chats', label: 'Chats', icon: <MessageSquare size={20} />, group: 'core' },
+    { to: '/calls', label: 'Calls', icon: <PhoneCall size={20} />, group: 'core' },
+    { to: '/meetings', label: 'Meeting Rooms', icon: <Video size={20} />, group: 'rooms' },
+    { to: '/live', label: 'Live & Audio Rooms', icon: <Radio size={20} />, group: 'rooms' },
+    { to: '/channels', label: 'Broadcast Channels', icon: <Megaphone size={20} />, group: 'rooms' },
+    { to: '/communities', label: 'Communities', icon: <Users size={20} />, group: 'social' },
+    { to: '/stories', label: 'Status & Stories', icon: <CircleDot size={20} />, group: 'social' },
+    { to: '/clips', label: 'Clips', icon: <Clapperboard size={20} />, group: 'social' },
+    { to: '/explore', label: 'Explore', icon: <Compass size={20} />, group: 'social' },
+    { to: '/ecosystem', label: 'ZUNIVO Hub & Vault', icon: <Vault size={20} />, group: 'tools' },
+    { to: '/ai', label: 'ZUNIVO AI', icon: <Sparkles size={20} />, group: 'tools' },
+    { to: '/share-studio', label: 'Share Studio', icon: <Share2 size={20} />, group: 'tools' },
+    { to: '/creator', label: 'Creator Hub', icon: <LayoutGrid size={20} />, group: 'tools' },
+    { to: '/devices', label: 'Linked Devices', icon: <Laptop size={20} />, group: 'account' },
+    { to: '/profile', label: 'Profile', icon: <User size={20} />, group: 'account' },
+    { to: '/settings', label: 'Settings', icon: <Settings size={20} />, group: 'account' },
+    { to: '/blocked', label: 'Blocked & Privacy', icon: <Ban size={20} />, group: 'account' },
+    { to: '/admin', label: 'Admin Center', icon: <Shield size={20} />, group: 'account', adminOnly: false },
+  ];
+
+  const drawerSections: Array<{ id: NavGroup; title: string }> = [
+    { id: 'rooms', title: 'Rooms, Channels & Live' },
+    { id: 'social', title: 'Social, Stories & Communities' },
+    { id: 'tools', title: 'Next-Gen Hub, AI & Tools' },
+    { id: 'account', title: 'Account, Linked Devices & Security' },
   ];
 
   const mobileTabs = [
@@ -147,7 +161,9 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
   const currentTitle =
     location.pathname.startsWith('/u/')
       ? 'Public Profile'
-      : navItems.find((n) => n.to === location.pathname)?.label ?? 'ZUNIVO';
+      : location.pathname === '/notifications'
+        ? 'Notifications'
+        : navItems.find((n) => n.to === location.pathname)?.label ?? 'ZUNIVO';
 
   const hasDashboardWp = !noPad && appearance.dashboardWallpaper !== 'default';
   const mainBackdropStyle = hasDashboardWp
@@ -199,7 +215,7 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
             color: 'var(--text-muted)',
           }}
         >
-          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v3.0.0</span>
+          <span style={{ fontWeight: 700, letterSpacing: '0.08em' }}>ZUNIVO v3.1.0</span>
           <span>Sardar Mobeen • Mobeen Digital Solutions</span>
         </div>
       </aside>
@@ -336,37 +352,55 @@ export const AppShell: React.FC<{ children: React.ReactNode; noPad?: boolean }> 
           className="z-modal-backdrop"
           onClick={() => setDrawerOpen(false)}
           style={{ alignItems: 'flex-end', padding: 10 }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="ZUNIVO Navigation Menu"
         >
           <div
             className="z-modal"
             onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: 480, borderRadius: 20, marginBottom: 'calc(var(--bottombar-h) + var(--safe-bottom))' }}
+            style={{
+              maxWidth: 480,
+              maxHeight: '78dvh',
+              overflowY: 'auto',
+              borderRadius: 20,
+              marginBottom: 'calc(var(--bottombar-h) + var(--safe-bottom))',
+            }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <BrandMark variant="horizontal" size={32} showTagline />
               <button type="button" className="z-btn-icon" onClick={() => setDrawerOpen(false)} aria-label="Close menu">
                 <X size={18} />
               </button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-              {navItems.slice(4).map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) => `z-nav-item ${isActive ? 'active' : ''}`}
-                  style={{
-                    padding: '10px 12px',
-                    background: 'var(--bg-elevated)',
-                    border: '1px solid var(--border-subtle)',
-                  }}
-                >
-                  {item.icon}
-                  <span className="truncate">{item.label}</span>
-                </NavLink>
-              ))}
-            </div>
+            {drawerSections.map((sec) => {
+              const items = navItems.filter((n) => n.group === sec.id);
+              return (
+                <div key={sec.id}>
+                  <div className="z-drawer-section-label">{sec.title}</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                    {items.map((item) => (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        className={({ isActive }) => `z-nav-item ${isActive ? 'active' : ''}`}
+                        style={{
+                          minHeight: 44,
+                          padding: '10px 12px',
+                          background: 'var(--bg-elevated)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        {item.icon}
+                        <span className="truncate">{item.label}</span>
+                      </NavLink>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
             <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-              DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS
+              ZUNIVO v3.1.0 • DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS
             </div>
           </div>
         </div>

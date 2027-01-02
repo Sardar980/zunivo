@@ -35,6 +35,7 @@ import { getUsernameCooldownInfo, validateHandleStrict } from '../lib/identity';
 import { shareViaNativeSheet } from '../lib/nativeBridge';
 import { ACCENT_THEMES, getWallpaperSurfaceStyle, resolveWallpaperPreset } from '../lib/wallpapers';
 import { BrandFooter, BrandMark } from '../components/BrandMark';
+import { LinkedDevicesPanel } from '../components/LinkedDevicesPanel';
 import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
 import { PhoneVerificationCard } from '../components/PhoneVerificationCard';
 import { SoundStudioPanel } from '../components/SoundStudioPanel';
@@ -42,7 +43,8 @@ import { WallpaperPickerModal, type WallpaperTargetScope } from '../components/W
 import { EmptyState, PermissionDeniedState, UserAvatar } from '../components/StatusViews';
 import type { AccentTheme, NotificationItem, StorageSummary } from '../types/database';
 
-type SettingsTab = 'profile' | 'settings' | 'sounds' | 'notifications' | 'storage' | 'legal';
+type SettingsTab = 'profile' | 'devices' | 'settings' | 'sounds' | 'notifications' | 'storage' | 'legal';
+const VALID_SETTINGS_TABS: SettingsTab[] = ['profile', 'devices', 'settings', 'sounds', 'notifications', 'storage', 'legal'];
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -60,7 +62,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
   const [tab, setTab] = useState<SettingsTab>(() => {
     if (typeof window !== 'undefined') {
       const q = new URLSearchParams(window.location.search).get('tab') as SettingsTab | null;
-      if (q && ['profile', 'settings', 'sounds', 'notifications', 'storage', 'legal'].includes(q)) return q;
+      if (q && VALID_SETTINGS_TABS.includes(q)) return q;
     }
     return initialTab;
   });
@@ -104,7 +106,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
 
   useEffect(() => {
     const q = typeof window !== 'undefined' ? (new URLSearchParams(window.location.search).get('tab') as SettingsTab | null) : null;
-    setTab(q && ['profile', 'settings', 'sounds', 'notifications', 'storage', 'legal'].includes(q) ? q : initialTab);
+    setTab(q && VALID_SETTINGS_TABS.includes(q) ? q : initialTab);
   }, [initialTab]);
 
   useEffect(() => {
@@ -410,6 +412,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
       <div className="z-hscroll">
         {([
           { id: 'profile', label: 'Profile & Identity', icon: <User size={14} /> },
+          { id: 'devices', label: 'Linked Devices', icon: <Laptop size={14} /> },
           { id: 'settings', label: 'Privacy, Appearance & Security', icon: <Shield size={14} /> },
           { id: 'sounds', label: 'Sounds & Ringtones', icon: <Music size={14} /> },
           { id: 'notifications', label: 'Notifications', icon: <Bell size={14} /> },
@@ -432,6 +435,10 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
           <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
           <span style={{ fontSize: 'var(--text-xs)' }}>{statusMsg}</span>
         </div>
+      )}
+
+      {tab === 'devices' && user && (
+        <LinkedDevicesPanel onStatusMessage={(msg) => setStatusMsg(msg)} />
       )}
 
       {tab === 'profile' && profile && (
@@ -838,9 +845,14 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
           />
 
           <div className="z-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Laptop size={16} /> Trusted Devices, Linked Accounts &amp; Active Sessions ({activeSessions.length})
-            </h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h3 className="font-display" style={{ fontSize: 'var(--text-base)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Laptop size={16} /> Trusted Devices, Linked Accounts &amp; Active Sessions ({activeSessions.length})
+              </h3>
+              <button type="button" className="z-btn z-btn-primary z-btn-sm" onClick={() => setTab('devices')}>
+                <Laptop size={13} /> Open Linked Devices &amp; QR Pairing
+              </button>
+            </div>
             {identities.length > 0 && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {identities.map((idn) => (
@@ -1101,7 +1113,7 @@ export const ProfileSettingsPage: React.FC<{ initialTab?: SettingsTab }> = ({
           <BrandMark variant="vertical" size={64} showTagline />
           <div className="z-card-elevated" style={{ fontSize: 'var(--text-xs)', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <strong>Brand &amp; Creator Information</strong>
-            <div>Product: ZUNIVO — Global Social Communication Super App (Version 3.0.0)</div>
+            <div>Product: ZUNIVO — Global Social Communication Super App (Version 3.1.0)</div>
             <div>Tagline: One World. Every Connection.</div>
             <div>Creator &amp; Owner: DESIGNED &amp; DEVELOPED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS</div>
             <div>Android Package ID: <span className="font-mono">com.mobeendigitalsolutions.zunivo</span></div>

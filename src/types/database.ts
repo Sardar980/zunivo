@@ -215,6 +215,44 @@ export interface StorageSummary {
   total_tracked_bytes: number;
 }
 
+export interface UserDeviceRecord {
+  id: string;
+  user_id: string;
+  device_name: string;
+  platform: string;
+  device_fingerprint: string;
+  device_type: 'primary' | 'linked_mobile' | 'linked_desktop' | 'linked_web' | 'linked_tablet';
+  is_primary: boolean;
+  link_status: 'active' | 'pending_approval' | 'revoked';
+  e2ee_identity_pub_jwk: JsonWebKey | null;
+  e2ee_key_fingerprint: string | null;
+  is_trusted: boolean;
+  approved_by_device_id: string | null;
+  approved_at: string | null;
+  last_active_at: string;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface DeviceLinkSession {
+  id: string;
+  user_id: string;
+  pairing_code: string;
+  qr_token: string;
+  requesting_device_id: string | null;
+  requesting_device_fingerprint: string;
+  requesting_device_name: string;
+  requesting_platform: string;
+  requesting_pub_jwk: JsonWebKey;
+  requesting_key_fingerprint: string | null;
+  approving_device_id: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'completed';
+  encrypted_key_sync_bundle: Record<string, unknown> | null;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface BroadcastChannel {
   id: string;
   owner_id: string;
